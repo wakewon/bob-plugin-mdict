@@ -74,19 +74,30 @@ func Convert(raw []byte, opts Options) string {
 		return ""
 	}
 	var sheets []*Stylesheet
+	missingSheet := false
 	walk(doc, func(node *html.Node) bool {
 		switch {
 		case isStylesheetLink(node):
+			var sheet *Stylesheet
 			if opts.Resources != nil {
-				sheets = append(sheets, opts.Resources.Stylesheet(attr(node, "href")))
+				sheet = opts.Resources.Stylesheet(attr(node, "href"))
+			}
+			if sheet == nil {
+				missingSheet = true
+			} else {
+				sheets = append(sheets, sheet)
 			}
 		case isElement(node, "style"):
 			if node.FirstChild != nil {
-				sheets = append(sheets, ParseStylesheet([]byte(node.FirstChild.Data)))
+				sheet := ParseStylesheet([]byte(node.FirstChild.Data))
+				if len(sheet.rules) > 0 {
+					sheets = append(sheets, sheet)
+				}
 			}
 		}
 		return true
 	})
+	missingLayout := missingSheet && len(sheets) == 0
 	sheets = append(sheets, opts.Stylesheets...)
 	computed := cascade(doc, sheets)
 
@@ -97,7 +108,7 @@ func Convert(raw []byte, opts Options) string {
 		}
 	}
 	c := &conversion{styles: computed, resources: opts.Resources, lookupLink: opts.LookupLink}
-	c.prepare(root)
+	c.prepare(root, missingLayout)
 	return c.render(root)
 }
 
@@ -125,7 +136,7 @@ type conversion struct {
 // chrome is never content, whatever the stylesheet says.
 var chrome = map[string]bool{
 	"script": true, "style": true, "link": true, "meta": true, "head": true,
-	"noscript": true, "template": true, "iframe": true, "object": true,
+	"noscript": true, "template": true, "iframe": true, "param": true,
 	"embed": true, "button": true, "input": true, "select": true,
 	"textarea": true, "form": true, "svg": true, "canvas": true,
 }
@@ -134,7 +145,8 @@ var chrome = map[string]bool{
 // correctly. Order matters: hidden subtrees go first so nothing is generated
 // into them, and layout is rewritten before emphasis so emphasis can see the
 // final block structure.
-func (c *conversion) prepare(root *html.Node) {
+func (c *conversion) prepare(root *html.Node, missingLayout bool) {
+	c.expandLexicalTabs(root)
 	var remove []*html.Node
 	walk(root, func(node *html.Node) bool {
 		switch node.Type {
@@ -171,10 +183,35 @@ func (c *conversion) prepare(root *html.Node) {
 		detach(node)
 	}
 
+	// An object may wrap the actual entry as HTML fallback. Render only its
+	// children, never its data URL or embedded implementation.
+	walk(root, func(node *html.Node) bool {
+		switch {
+		case isElement(node, "object"):
+			rename(node, "span")
+			node.Attr = nil
+		case isElement(node, "rt") && isElement(node.Parent, "ruby"):
+			// Markdown has no ruby layout. Keep the reading legible even
+			// when the author omitted optional fallback parentheses.
+			rename(node, "span")
+			if !isElementSibling(node, true, "rp") {
+				node.InsertBefore(&html.Node{Type: html.TextNode, Data: "（"}, node.FirstChild)
+			}
+			if !isElementSibling(node, false, "rp") {
+				node.AppendChild(&html.Node{Type: html.TextNode, Data: "）"})
+			}
+		}
+		return true
+	})
 	c.normalizeSpaces(root)
+	if missingLayout {
+		recoverGroupLayout(root, c.styles)
+	}
 	c.insertGeneratedContent(root)
 	c.rewriteResources(root)
+	c.attachMarginMarkers(root)
 	c.applyDisplay(root)
+	spaceLeadingNumber(root)
 	separateAdjacentWords(root)
 	c.applyListStyle(root)
 	flattenLayoutTables(root)
@@ -203,7 +240,11 @@ func (c *conversion) normalizeSpaces(root *html.Node) {
 // it back to visible, so it is handled by invisible instead.
 func (c *conversion) hidden(node *html.Node) bool {
 	style := c.styles.of(node)
-	return style != nil && style["display"] == "none"
+	if display := style["display"]; display != "" {
+		return display == "none"
+	}
+	_, hidden := attrOK(node, "hidden")
+	return hidden
 }
 
 // invisible returns the text and images inside root that inherit, or set,
@@ -254,6 +295,9 @@ func (c *conversion) insertGeneratedContent(root *html.Node) {
 		return true
 	})
 	for _, node := range elements {
+		if isElement(node, "ul") {
+			c.restoreBullets(node)
+		}
 		if voidElements[node.Data] {
 			continue
 		}
@@ -340,7 +384,13 @@ func (c *conversion) rewriteResources(root *html.Node) {
 			url = c.resources.Image(firstAttr(node, "src", "data-src"))
 		}
 		if url == "" {
-			detach(node)
+			// Standards-based alternative text can be the only surviving
+			// headword or scientific symbol when the MDD is absent.
+			if alt := strings.TrimSpace(attr(node, "alt")); alt != "" {
+				replaceWith(node, &html.Node{Type: html.TextNode, Data: alt})
+			} else {
+				detach(node)
+			}
 			continue
 		}
 		setAttr(node, "src", url)
@@ -363,14 +413,14 @@ func (c *conversion) rewriteAnchor(node *html.Node) {
 	href := strings.TrimSpace(firstAttr(node, "href", "addr", "data-src-mp3"))
 	lower := strings.ToLower(href)
 	switch {
-	case strings.HasPrefix(lower, "sound://") || (href != "" && isAudioPath(lower)):
+	case strings.HasPrefix(lower, "sound://") || strings.HasPrefix(lower, "snd://") || (href != "" && isAudioPath(lower)):
 		// The printed text inside a pronunciation link — often the IPA itself
 		// — stays; the link is added after it. A link with no text is a
 		// speaker icon, and whatever it holds, a blank or an <img>, is
 		// replaced by the 🔊. The region is read first, while the icons that
 		// often carry it are still there.
 		label := regionLabel(node, href)
-		if !hasText(node) {
+		if labelText := textOf(node); labelText == "" || labelText == "🔊" {
 			for node.FirstChild != nil {
 				node.RemoveChild(node.FirstChild)
 			}
@@ -730,6 +780,16 @@ func walk(node *html.Node, visit func(*html.Node) bool) {
 
 func isElement(node *html.Node, tag string) bool {
 	return node.Type == html.ElementNode && node.Data == tag
+}
+
+func isElementSibling(node *html.Node, backward bool, tag string) bool {
+	for sibling := nextOf(node, backward); sibling != nil; sibling = nextOf(sibling, backward) {
+		if sibling.Type == html.TextNode && strings.TrimSpace(sibling.Data) == "" {
+			continue
+		}
+		return isElement(sibling, tag)
+	}
+	return false
 }
 
 func firstAttr(node *html.Node, names ...string) string {

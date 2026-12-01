@@ -34,7 +34,7 @@ func dedupeStrings(values *[]string) {
 // splitList breaks a comma/semicolon separated list into trimmed items.
 func splitList(text string) []string {
 	fields := strings.FieldsFunc(text, func(r rune) bool {
-		return r == ',' || r == ';' || r == '，' || r == '、' || r == '|'
+		return r == ',' || r == ';' || r == '；' || r == '，' || r == '、' || r == '|'
 	})
 	out := make([]string, 0, len(fields))
 	for _, field := range fields {

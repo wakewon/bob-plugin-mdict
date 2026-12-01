@@ -19,10 +19,13 @@ var senseClassHints = []string{"sense", "meaning", "def-g", "n-g", "trg", "dsens
 var definitionClassHints = []string{"def", "ind", "means", "expla", "d-g"}
 
 // exampleClassHints mark example sentences.
-var exampleClassHints = []string{"example", "exa", "eg", "x-g", "sent", "cit", "quote"}
+var exampleClassHints = []string{"example", "exa", "x-g", "sent", "cit", "quote"}
 
-// labelClassHints mark register and domain labels.
-var labelClassHints = []string{"label", "register", "lbl", "gram-label"}
+// The short abbreviations are whole class tokens: "register", "region" and
+// "segment" all contain "eg" but describe other parts of an entry.
+func isExampleNode(node *html.Node) bool {
+	return classTokenMatches(node, []string{"eg", "ex", "eg-g"}) || classMatchesHint(node, exampleClassHints)
+}
 
 // grammarClassHints mark compact argument/usage qualifiers that publishers
 // place beside a POS heading rather than inside each sense. Keep the evidence
@@ -95,6 +98,9 @@ func classMatchesHint(node *html.Node, hints []string) bool {
 // structure can be recovered, the content is reported as an untyped section so
 // the reader still sees it while nothing is mislabelled as a definition.
 func (s *parseState) parsePartsGeneric() {
+	if s.profile == nil && (s.parseParallelTitles() || s.parsePrintedLines() || s.parseLabelledSenseRows()) {
+		return
+	}
 	if s.parseGenericSenseBlocks() {
 		return
 	}
@@ -144,9 +150,9 @@ func (s *parseState) parseGenericSenseBlocks() bool {
 			groups = append(groups, group{pos: pos, grammar: grammar})
 			current = len(groups) - 1
 		}
-		sense := s.genericSense(node)
+		sense := s.genericSense(node, "")
 		s.appendSiblingExamples(&sense, runs[node])
-		if sense.Definition == "" && len(sense.Examples) == 0 {
+		if sense.Definition == "" && sense.Translation == "" && len(sense.Examples) == 0 {
 			continue
 		}
 		groups[current].senses = append(groups[current].senses, sense)
@@ -213,10 +219,10 @@ func posWithGrammar(pos, grammar string) string {
 	}
 	normalized := strings.ToLower(Normalize(grammar))
 	switch {
-	case strings.Contains(normalized, "+ object"), strings.Contains(normalized, "transitive"):
-		return "transitive verb"
 	case strings.Contains(normalized, "- object"), strings.Contains(normalized, "intransitive"):
 		return "intransitive verb"
+	case strings.Contains(normalized, "+ object"), strings.Contains(normalized, "transitive"):
+		return "transitive verb"
 	default:
 		return pos
 	}
@@ -236,11 +242,11 @@ func (s *parseState) genericSenseNodes() []*html.Node {
 			return true
 		}
 		// Ignore wrappers that merely contain the real sense blocks.
-		if len(QueryAll(node, ParseSelector("*"))) > 0 && containsSenseChild(node) {
+		if !lexicalSenseBlock.Matches(node) && Query(node, lexicalSenseBlock) != nil {
 			return true
 		}
 		text := Normalize(Text(node, TextOptions{SkipHidden: true}))
-		if len([]rune(text)) < 3 {
+		if len([]rune(text)) < 3 && (text == "" || Query(node, s.genericGlossSelector()) == nil) {
 			return true
 		}
 		found = append(found, node)
@@ -249,19 +255,22 @@ func (s *parseState) genericSenseNodes() []*html.Node {
 	return found
 }
 
-func containsSenseChild(node *html.Node) bool {
-	nested := false
-	Walk(node, func(child *html.Node) bool {
-		if child == node || nested {
-			return !nested
-		}
-		if classMatchesHint(child, senseClassHints) {
-			nested = true
-			return false
-		}
-		return true
-	})
-	return nested
+// A sense group may wrap several individually glossed blocks.
+var lexicalSenseBlock = ParseSelector(".def-block, .sense, .Sense, .dsense")
+
+// These publishers explicitly identify the translated half, including when
+// both languages use the same script. A language class alone only gives a
+// direction when it differs from the script of the lookup key.
+var (
+	semanticGloss            = ParseSelector(".trans[lang], .translation, .sentence_t, .example-translation")
+	semanticGlossWithChinese = ParseSelector(".trans[lang], .translation, .sentence_t, .example-translation, .zh, .mw_zh")
+)
+
+func (s *parseState) genericGlossSelector() Selector {
+	if s.entryScript == scriptLatin {
+		return semanticGlossWithChinese
+	}
+	return semanticGloss
 }
 
 // looksLikePOSLabel reports whether a node is a plausible part-of-speech
@@ -342,8 +351,8 @@ func (s *parseState) scanForPOS(node *html.Node) string {
 }
 
 // genericSense builds one sense using class-name evidence.
-func (s *parseState) genericSense(node *html.Node) entryir.Sense {
-	sense := entryir.Sense{Confidence: 0.65, Rule: "generic:senseHints"}
+func (s *parseState) genericSense(node *html.Node, number string) entryir.Sense {
+	sense := entryir.Sense{Number: number, Confidence: 0.65, Rule: "generic:senseHints"}
 
 	// A labelled nested list keeps the label's semantic role. Unlabelled lists
 	// remain examples for compatibility, but a publisher explicitly calling a
@@ -356,7 +365,7 @@ func (s *parseState) genericSense(node *html.Node) entryir.Sense {
 		if child == node {
 			return true
 		}
-		if classMatchesHint(child, exampleClassHints) {
+		if isExampleNode(child) {
 			exampleNodes = append(exampleNodes, child)
 			return false
 		}
@@ -364,7 +373,7 @@ func (s *parseState) genericSense(node *html.Node) entryir.Sense {
 	})
 	exampleNodes = append(exampleNodes, listItemExamples(node)...)
 	for _, exNode := range exampleNodes {
-		text, translation := s.splitTranslation(exNode)
+		text, translation := s.splitExample(exNode)
 		if text != "" && len(sense.Examples) < s.opts.MaxExamplesPerSense {
 			sense.Examples = append(sense.Examples, entryir.Example{
 				Text:        text,
@@ -377,23 +386,39 @@ func (s *parseState) genericSense(node *html.Node) entryir.Sense {
 		}
 	}
 
-	// Labels.
-	Walk(node, func(child *html.Node) bool {
-		if child == node {
+	// Read markup-declared labels and numbers before choosing a definition.
+	// A short Chinese gloss beside a domain label can otherwise be mistaken
+	// for the source and the domain itself for its translation.
+	var labels []*html.Node
+	Walk(node, func(label *html.Node) bool {
+		if label == node || !classMatchesHint(label, []string{"label", "lab", "register", "lbl", "domain"}) {
 			return true
 		}
-		if classMatchesHint(child, labelClassHints) {
-			text := Normalize(Text(child, TextOptions{SkipHidden: true}))
-			if IsKnownLabel(text) {
-				sense.Labels = append(sense.Labels, splitList(strings.Trim(text, "()[]"))...)
-				return false
-			}
+		text := s.textOf(label)
+		if text == "" || len([]rune(text)) > 36 ||
+			(!classTokenMatches(label, []string{"label", "lab", "register", "lbl", "gram-label", "domain"}) && !IsKnownLabel(text)) {
+			return true
 		}
-		return true
+		sense.Labels = append(sense.Labels, splitList(strings.Trim(text, "()[]【】<>"))...)
+		labels = append(labels, label)
+		return false
 	})
+	for _, label := range labels {
+		label.Parent.RemoveChild(label)
+	}
+	for _, number := range QueryAll(node, ParseSelector(".num, .sense-number, .sense_number, [class$=-sense-id]")) {
+		if marker, ok := markerOnly(s.textOf(number)); ok && (sense.Number == "" || sense.Number == marker.Text) {
+			sense.Number = marker.Text
+			number.Parent.RemoveChild(number)
+			break
+		}
+	}
 
 	// Definition: prefer a node explicitly classed as one.
 	var definitionNode *html.Node
+	if Query(node, s.genericGlossSelector()) != nil {
+		definitionNode = Query(node, ParseSelector(".def, .definition, .DEF, .def_text"))
+	}
 	Walk(node, func(child *html.Node) bool {
 		if child == node || definitionNode != nil {
 			return definitionNode == nil
@@ -412,11 +437,34 @@ func (s *parseState) genericSense(node *html.Node) entryir.Sense {
 		sense.Confidence = 0.75
 	}
 	sense.Definition, sense.Translation = s.splitTranslation(target)
+	if definitionNode != nil && sense.Translation == "" {
+		// Example nodes have already been detached. The remaining tagged
+		// gloss may be a sibling of the definition in a separate wrapper.
+		parts, _ := glossParts(node, s.genericGlossSelector(), true)
+		dedupeStrings(&parts)
+		sense.Translation = Normalize(strings.Join(parts, " "))
+	}
+
+	// Some bilingual layouts use parallel definition elements behind a
+	// language toggle. Scope the pair to the same parent.
+	if original := Query(node, ParseSelector(".odef")); original != nil {
+		next := followingElement(original)
+		if next != nil && classTokenMatches(next, []string{"def"}) && s.textOf(next) != "" {
+			sense.Definition, sense.Translation = s.textOf(original), s.textOf(next)
+		}
+	}
 
 	// A leading "1." belongs in the number field, not the definition text.
-	if number, rest := leadingNumber(sense.Definition); number != "" {
-		sense.Number = number
-		sense.Definition = rest
+	if sense.Number == "" {
+		if marker, rest, ok := splitEnumMarker(sense.Definition); ok && marker.Kind == markerArabic {
+			// Without corroborating markup, require punctuation after the
+			// ordinal. Bare quantities and decimals belong to the gloss.
+			suffix := strings.TrimPrefix(sense.Definition, marker.Text)
+			if strings.HasPrefix(suffix, ".") || strings.HasPrefix(suffix, ")") || strings.HasPrefix(suffix, "、") {
+				sense.Number = marker.Text
+				sense.Definition = rest
+			}
+		}
 	}
 	dedupeStrings(&sense.Labels)
 	return sense
@@ -521,6 +569,9 @@ func (s *parseState) storeSemanticValues(role SemanticLabel, values []string) {
 func listItemExamples(node *html.Node) []*html.Node {
 	var out []*html.Node
 	for _, list := range QueryAll(node, ParseSelector("ul, ol")) {
+		if classMatchesHint(list, senseClassHints) {
+			continue
+		}
 		items := QueryAll(list, ParseSelector("li"))
 		if len(items) == 0 {
 			continue
@@ -528,26 +579,6 @@ func listItemExamples(node *html.Node) []*html.Node {
 		out = append(out, items...)
 	}
 	return out
-}
-
-// leadingNumber splits "1. to leave someone" into "1" and the rest.
-func leadingNumber(text string) (string, string) {
-	trimmed := strings.TrimSpace(text)
-	digits := 0
-	for digits < len(trimmed) && trimmed[digits] >= '0' && trimmed[digits] <= '9' {
-		digits++
-	}
-	if digits == 0 || digits > 3 || digits >= len(trimmed) {
-		return "", text
-	}
-	rest := strings.TrimLeft(trimmed[digits:], ". )、 ")
-	if rest == trimmed[digits:] {
-		return "", text
-	}
-	if rest == "" {
-		return "", text
-	}
-	return trimmed[:digits], rest
 }
 
 // FallbackSectionTitle labels the untyped section the generic parser emits
@@ -590,6 +621,36 @@ func (s *parseState) genericSectionFrom(node *html.Node) bool {
 func (s *parseState) parseGenericCrossReferences() {
 	if s.profile != nil {
 		return
+	}
+	for _, block := range QueryAll(s.doc, ParseSelector(".reference")) {
+		title := Query(block, ParseSelector(".ref_title, .ref-title"))
+		if title == nil {
+			continue
+		}
+		label := strings.Trim(strings.ToLower(s.textOf(title)), " :：")
+		if label != "见" && label != "參見" && label != "参见" && label != "see" && label != "see also" {
+			continue
+		}
+		links := QueryAll(block, ParseSelector("a"))
+		skip := map[*html.Node]struct{}{title: {}}
+		var targets, names []string
+		for _, link := range links {
+			if key := localEntryTarget(link); key != "" {
+				targets = append(targets, key)
+				skip[link] = struct{}{}
+				if name := s.textOf(link); name != "" && name != key {
+					names = append(names, name)
+				}
+			}
+		}
+		if len(targets) == 0 || len(targets) != len(links) || Text(block, TextOptions{SkipHidden: true, SkipNodes: skip}) != "" {
+			continue
+		}
+		s.entry.CrossReferences = append(s.entry.CrossReferences, targets...)
+		if len(names) > 0 {
+			s.entry.Sections = append(s.entry.Sections, entryir.Section{Title: "See also", Body: strings.Join(names, "\n")})
+		}
+		block.Parent.RemoveChild(block)
 	}
 	var found []*html.Node
 	Walk(s.doc, func(node *html.Node) bool {

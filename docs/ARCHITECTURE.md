@@ -103,12 +103,12 @@ selectors are identical, and `multiRecordMode` means the same thing. What it
 shares with the parser is only a profile's `root`. A profile's `ignore` list
 serves parsing — it deliberately removes the printed headword or a grammar box —
 so the view has its own optional `presentationCSS`, a stylesheet applied after
-the dictionary's own that hides interface chrome such as collapsed-panel tabs.
+the dictionary's own to hide controls or expose translations and examples
+already present in panels.
 
-A dictionary's own stylesheet is not replaced when it is missing. The service
-reports missing stylesheets in `/v2/dictionaries` and `/list`, and the user
-installs them; a hand-written substitute would be a guess at someone else's
-layout.
+When a record links to CSS but has no usable layout sheet, repeated sibling
+containers and standalone numeric labels can still identify paragraph breaks.
+The service reports missing stylesheets in `/v2/dictionaries` and `/list`.
 
 Diagnostic rendering stays deterministic and may include provenance while
 omitting per-process resource URLs. User rendering contains only dictionary
@@ -456,8 +456,7 @@ something worth protecting even though it only listens on loopback:
   against exact patterns before anything reaches a shell, and contacts only
   `127.0.0.1`. It is built on the user's machine rather than downloaded, so it
   carries no quarantine and needs only an ad-hoc signature.
-- The web-layout view reads `.css` files from the dictionary's own folder, by a
-  path taken from the record, cleaned and confined to that folder and capped in
-  size. Their bytes never reach a response; only the handful of properties the
-  converter interprets affect the output. Remote stylesheets and images are
-  never fetched.
+- Web-layout stylesheet reads are size-limited and confined to the folder
+  containing the installed MDX or its symlink target. A CSS symlink must
+  resolve to a regular `.css` file within one of those folders. The converter
+  uses the supported properties locally. Rendering fetches no remote assets.

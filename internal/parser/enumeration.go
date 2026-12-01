@@ -119,6 +119,7 @@ func splitEnumMarker(text string) (enumMarker, string, bool) {
 	if bracketed && !closed {
 		return enumMarker{}, text, false
 	}
+	separatorStart := index
 	separated := closed
 	for index < len(runes) && strings.ContainsRune(".、,:：)．。 \t", runes[index]) {
 		separated = true
@@ -133,7 +134,7 @@ func splitEnumMarker(text string) (enumMarker, string, bool) {
 	}
 	// "1 000 metres" is a quantity, not a sense number. A marker separated only
 	// by a space has to be followed by a letter.
-	if !closed && kind == markerArabic {
+	if !closed && kind == markerArabic && strings.TrimSpace(string(runes[separatorStart:index])) == "" {
 		next := []rune(rest)[0]
 		if unicode.IsDigit(next) {
 			return enumMarker{}, text, false
@@ -351,6 +352,9 @@ func plausibleSequence(markers []enumMarker) bool {
 // parseGenericEnumeratedSenses recovers senses from visible numbering when no
 // class-name evidence was available. It reports whether it produced anything.
 func (s *parseState) parseGenericEnumeratedSenses() bool {
+	if blocks := s.anchoredRowSenses(); len(blocks) > 0 {
+		return s.buildEnumeratedParts(blocks, "generic:anchoredRows")
+	}
 	if blocks := s.markerLedBlocks(); len(blocks) > 0 {
 		s.note("generic: %d senses from marker-led blocks", len(blocks))
 		return s.buildEnumeratedParts(blocks, "generic:markerBlocks")
@@ -613,7 +617,7 @@ func (s *parseState) attachSiblingExamples(blocks []enumBlock) {
 // examples outright is not.
 func (s *parseState) siblingRuns(nodes []*html.Node) map[*html.Node][]*html.Node {
 	runs := make(map[*html.Node][]*html.Node, len(nodes))
-	if len(nodes) < 2 {
+	if len(nodes) == 0 {
 		return runs
 	}
 	boundary := make(map[*html.Node]struct{}, len(nodes))
@@ -643,7 +647,7 @@ func (s *parseState) siblingRuns(nodes []*html.Node) map[*html.Node][]*html.Node
 	for _, node := range nodes {
 		// One sense alone under a parent is not a list, and the rest of that
 		// parent is as likely to be a heading as an example.
-		if node.Parent == nil || byParent[node.Parent] < 2 {
+		if node.Parent == nil {
 			continue
 		}
 		var run []*html.Node
@@ -655,6 +659,9 @@ func (s *parseState) siblingRuns(nodes []*html.Node) map[*html.Node][]*html.Node
 				break
 			}
 			if _, isBoundary := boundary[sibling]; isBoundary {
+				break
+			}
+			if byParent[node.Parent] == 1 && !declaredExampleBlock.Matches(sibling) {
 				break
 			}
 			if len([]rune(Normalize(s.textOf(sibling)))) < minSenseTextRunes {
@@ -687,7 +694,7 @@ func (s *parseState) siblingRuns(nodes []*html.Node) map[*html.Node][]*html.Node
 		}
 		kept := runs[node][:0]
 		for _, candidate := range runs[node] {
-			if _, ok := established[signatureKey(candidate)]; ok {
+			if _, ok := established[signatureKey(candidate)]; ok || declaredExampleBlock.Matches(candidate) {
 				kept = append(kept, candidate)
 			}
 		}
@@ -708,7 +715,7 @@ func (s *parseState) siblingRuns(nodes []*html.Node) map[*html.Node][]*html.Node
 		kept := run[:0]
 		for _, candidate := range run {
 			key := signatureKey(candidate)
-			if float64(bilingual[key]) < exampleBilingualShare*float64(signatures[key]) {
+			if !declaredExampleBlock.Matches(candidate) && float64(bilingual[key]) < exampleBilingualShare*float64(signatures[key]) {
 				continue
 			}
 			kept = append(kept, candidate)
@@ -793,11 +800,38 @@ func (s *parseState) markerCandidates() []enumBlock {
 // from these blocks does not open with the number all over again.
 func detachMarkerNodes(blocks []enumBlock) {
 	for _, block := range blocks {
-		if block.markerNode != nil && block.markerNode.Parent != nil {
-			block.markerNode.Parent.RemoveChild(block.markerNode)
+		if block.markerNode != nil {
+			if block.markerNode.Parent != nil {
+				block.markerNode.Parent.RemoveChild(block.markerNode)
+			}
+		} else if text := firstVisibleTextNode(block.node); text != nil {
+			// The accepted sequence starts in a text node. Remove its
+			// prefix exactly once, before extracting the definition, since a
+			// later definition element may begin with a quantity of its own.
+			if m, rest, ok := splitEnumMarker(text.Data); ok && m.Text == block.marker.Text {
+				// Keep the boundary to the following inline element.
+				if strings.TrimRightFunc(text.Data, unicode.IsSpace) != text.Data {
+					rest += " "
+				}
+				text.Data = rest
+			} else if m, ok := markerOnly(text.Data); ok && m.Text == block.marker.Text {
+				text.Data = ""
+			}
 		}
 		detachMarkerNodes(block.children)
 	}
+}
+
+func firstVisibleTextNode(root *html.Node) *html.Node {
+	if root.Type == html.TextNode && Normalize(root.Data) != "" {
+		return root
+	}
+	for child := root.FirstChild; child != nil; child = child.NextSibling {
+		if first := firstVisibleTextNode(child); first != nil {
+			return first
+		}
+	}
+	return nil
 }
 
 // leadingMarkerElement reports whether a block opens with a number held in its
@@ -1038,11 +1072,10 @@ func (s *parseState) enumeratedSense(block enumBlock, rule string) entryir.Sense
 			child.node.Parent.RemoveChild(child.node)
 		}
 	}
-	sense := s.genericSense(block.node)
+	sense := s.genericSense(block.node, block.marker.Text)
 	s.appendSiblingExamples(&sense, block.examples)
 	sense.Number = block.marker.Text
 	sense.Rule = rule
-	sense.Definition = stripLeadingNumber(sense.Definition, sense.Number)
 	sense.Subsenses = subsenses
 	return sense
 }

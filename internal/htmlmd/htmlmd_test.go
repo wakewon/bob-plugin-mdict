@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/wakewon/bob-plugin-mdict/internal/htmlmd"
+	"github.com/wakewon/bob-plugin-mdict/internal/profiles"
 	"golang.org/x/net/html"
 )
 
@@ -69,6 +70,8 @@ func TestCascadeOrder(t *testing.T) {
 	cases := []struct {
 		name, css, body, want string
 	}{
+		{"invalid declaration does not discard the sheet", `.a{broken;display:none} .b{font-style:italic}`, `<p><span class="a">gone</span><span class="b">kept</span></p>`, "*kept*"},
+		{"invalid inline declaration", ``, `<p><span style="broken;display:none">gone</span>kept</p>`, "kept"},
 		{"specificity beats order", `span.a{display:none} .a{display:inline}`, `<p>x<span class="a">gone</span></p>`, "x"},
 		{"later rule wins a tie", `.a{display:none} .a{display:inline}`, `<p>x <span class="a">kept</span></p>`, "x kept"},
 		{"important beats specificity", `.a{display:none!important} #b.a{display:inline}`, `<p>x<span id="b" class="a">gone</span></p>`, "x"},
@@ -279,4 +282,75 @@ func TestGeneratedContentInAnEmptyElement(t *testing.T) {
 	got := convert(t, `.num:before{content:"1."} .sep:after{content:"; "}`,
 		`<p><span class="num"></span> a hook<span class="sep"></span>a fastening</p>`)
 	expect(t, got, "1\\. a hook; a fastening")
+}
+
+func TestSourceMarkupWithNoMarkdownEquivalent(t *testing.T) {
+	got := convert(t, "", `<object data="remote"><param name="movie" value="no"><script>bad</script><h2>Origin</h2><p>the older form</p></object>`+
+		`<p>山<ruby>川<rt>かわ</rt></ruby>と<ruby>空<rp>(</rp><rt>そら</rt><rp>)</rp></ruby></p>`+
+		`<p>A <img src="missing.png" alt="β"> particle <span hidden>duplicate</span></p>`)
+	expect(t, got, "## Origin\n\nthe older form\n\n山川（かわ）と空(そら)\n\nA β particle")
+}
+
+func TestMissingLayoutRecoversRepeatedRows(t *testing.T) {
+	page := `<link rel="stylesheet" href="unavailable.css"><div><span class="r"><i>1.</i>pin</span><span class="r"><i>2.</i>peg</span></div>` +
+		`<div><line>Fasten the rope to the upper rail.</line><line>Release the rope before leaving.</line></div>` +
+		`<p>Parts <span class="t">a fairly lengthy piece of running text</span><span class="t">and the rest of that same sentence.</span></p>`
+	got := htmlmd.Convert([]byte(page), htmlmd.Options{})
+	expect(t, got, "*1.* pin\n\n*2.* peg\n\nFasten the rope to the upper rail.\n\nRelease the rope before leaving.\n\nParts a fairly lengthy piece of running text and the rest of that same sentence.")
+	// Actual stylesheet layout always wins, including an intentional inline run.
+	got = htmlmd.Convert([]byte(page), htmlmd.Options{Resources: fakeResources{sheets: map[string]string{"unavailable.css": ".r,line{display:inline}"}}})
+	if strings.Contains(got, "rail.\n\nRelease") {
+		t.Fatalf("overrode authored inline layout: %s", got)
+	}
+}
+
+func TestPositionedSenseMarkersStayWithFirstBlock(t *testing.T) {
+	got := convert(t, `.n{float:left;display:block}`, `<div><strong class="n">2</strong><div><div></div><p><i>technical</i> a fastener</p><p>an example</p></div></div>`+
+		`<div><p class="n">①</p><p>第一义</p></div>`)
+	expect(t, got, "**2** *technical* a fastener\n\nan example\n\n① 第一义")
+}
+
+func TestIconOnlySndReference(t *testing.T) {
+	body := `<p><a href="snd://uk/123"><span>🔊</span></a> <a href="snd://missing">🔊</a></p>`
+	got := convert(t, "", body)
+	expect(t, got, "[🔊 UK](http://127.0.0.1:15321/v2/resource/AUDIO)")
+}
+
+func TestStaticPresentationShowsToggleContent(t *testing.T) {
+	tests := []struct{ profile, css, body, want string }{
+		{
+			"ldoce5pp", `.cn_txt,.BoxHide .BoxPanel{display:none}`,
+			`<div class="ldoceEntry"><p>a fitting <span class="cn_txt">配件</span></p><div class="BoxHide"><span class="LDOCEVERSIONLOGO_new">n</span><div class="BoxPanel">informal use</div></div></div>`,
+			"a fitting 配件\n\ninformal use",
+		},
+		{
+			"collins-cobuild-overhaul", `.caption .cn_before,.def_cn,.example li p:last-child{display:none}`,
+			`<div class="caption"><span class="def_cn cn_before">钉</span>a pin <span class="def_cn cn_after">钉</span></div><div class="example"><ul><li><p>a sample</p><p>例句</p></li></ul></div>`,
+			"a pin 钉\n\n- a sample\n\n  例句",
+		},
+		{
+			"ode-living-online", `.examples .moreInfo{display:inline}.moreInfo + .exg{display:none}`,
+			`<div class="examples"><div class="moreInfo"><span class="buttoncaption normal">Examples</span><span class="buttoncaption mini">More</span></div><div class="exg"><p>A sample.</p></div></div>`,
+			"**Examples**\n\nA sample.",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.profile, func(t *testing.T) {
+			profile := profiles.ByID(tc.profile)
+			out := htmlmd.Convert([]byte("<style>"+tc.css+"</style>"+tc.body), htmlmd.Options{
+				Stylesheets: []*htmlmd.Stylesheet{htmlmd.ParseStylesheet([]byte(profile.PresentationCSS))},
+			})
+			expect(t, out, tc.want)
+		})
+	}
+}
+
+func TestGeneratedListBulletGroupsTranslations(t *testing.T) {
+	got := convert(t, `ul{list-style:none} li:before{content:"●"}`, `<ul><li><p>a pin</p><p>一根针</p></li><li><p>a peg</p><p>一个钉子</p></li></ul>`)
+	expect(t, got, "- a pin\n\n  一根针\n- a peg\n\n  一个钉子")
+}
+
+func TestMissingListStylesKeepPrintedNumber(t *testing.T) {
+	got := htmlmd.Convert([]byte(`<link rel="stylesheet" href="absent.css"><ol><li><i>3</i><p>a fastener</p></li></ol><ol><li><b>2</b> hooks</li></ol>`), htmlmd.Options{})
+	expect(t, got, "*3* a fastener\n\n1. **2** hooks")
 }

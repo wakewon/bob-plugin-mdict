@@ -95,6 +95,16 @@ func Parse(raw []byte, opts Options) (*entryir.Entry, error) {
 	// Sections are lifted out (and detached) before sense parsing so their
 	// internal structure cannot be mistaken for the entry's own senses.
 	state.parseSections()
+	if state.profile == nil {
+		if state.parseFontLines() {
+			state.finalize()
+			return entry, nil
+		}
+		state.parseLevelledArticles()
+		state.parseLexicalDefinitionLists()
+		state.parseGenericPhraseBlocks()
+		state.parseRelationTables()
+	}
 	state.parseGenericCrossReferences()
 	state.parseGenericSemanticSections()
 	state.parseParts()
@@ -153,13 +163,15 @@ func (s *parseState) applyRoot() {
 }
 
 // stripChrome removes scripts, styles and profile-declared noise, plus nodes
-// hidden by inline styles, before any text extraction runs.
+// hidden by inline styles, after extracting any explicitly linked lexical panels.
 func (s *parseState) stripChrome() {
 	RemoveMatching(s.doc, ParseSelector("script, style, head, link"))
 	if s.profile != nil {
 		removed := RemoveMatching(s.doc, s.profile.ignore)
 		s.note("profile ignore removed %d nodes", removed)
 	}
+	// Capture linked, collapsed definitions before removing hidden language variants.
+	s.parseGroupedDefinitions()
 	// Dictionaries hide the language variant the user did not pick with inline
 	// display:none. Keeping it would duplicate every definition.
 	var hidden []*html.Node
@@ -193,6 +205,15 @@ func (s *parseState) textOf(node *html.Node) string {
 // carried inside it, which bilingual dictionaries interleave in one element.
 func (s *parseState) splitTranslation(node *html.Node) (string, string) {
 	sel := s.translationSelector()
+	if s.profile == nil {
+		sel = s.genericGlossSelector()
+		if left, right := pairedSpanText(node); right != "" {
+			return left, right
+		}
+	}
+	if s.profile == nil && !sel.IsEmpty() && sel.Matches(node) {
+		return "", Text(node, TextOptions{SkipHidden: true})
+	}
 	if sel.IsEmpty() {
 		// With no profile to name the gloss element, the scripts in play are
 		// the only evidence of one. Prefer the element-level split: a gloss in
@@ -337,7 +358,7 @@ func (s *parseState) parseHeadword() {
 	if s.profile != nil && !s.profile.headword.IsEmpty() {
 		if node := Query(s.doc, s.profile.headword); node != nil {
 			// Hyphenation markers split "a·ban·don" across child spans.
-			if text := cleanHeadword(s.textOf(node)); text != "" {
+			if text := cleanHeadword(Text(node, TextOptions{Skip: s.translationSelector(), SkipHidden: true, LiteralInline: true})); text != "" {
 				s.entry.Headword = text
 				s.note("headword from profile selector %q", s.profile.headword)
 				return
@@ -362,6 +383,16 @@ func (s *parseState) parseHeadword() {
 			return true
 		}
 		text := cleanHeadword(s.textOf(node))
+		// Frequency stars and superscript homograph numbers sometimes share
+		// the headword cell. Omit them only when the result is the lookup
+		// spelling (preserving its editorial capitalization).
+		if s.opts.Headword != "" {
+			lexical := Text(node, TextOptions{Skip: ParseSelector("sup"), SkipHidden: true, LiteralInline: true})
+			lexical = strings.TrimSpace(strings.TrimRight(cleanHeadword(lexical), "★☆●○ "))
+			if strings.EqualFold(lexical, s.opts.Headword) {
+				text = lexical
+			}
+		}
 		if text == "" || len([]rune(text)) > 60 {
 			return true
 		}

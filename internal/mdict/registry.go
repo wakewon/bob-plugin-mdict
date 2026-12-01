@@ -136,7 +136,7 @@ func (r *Registry) Scan() error {
 			// When only one dictionary lives in a folder, the folder name is
 			// usually a better label than the raw MDX filename.
 			dirName := filepath.Base(dir)
-			if dir == root {
+			if dir == root || len(bucket.mdx) > 1 {
 				dirName = mdxStem
 			}
 

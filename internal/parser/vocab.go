@@ -15,8 +15,8 @@ var posCanonical = map[string]string{
 	"n": "noun", "n.": "noun", "noun": "noun", "nouns": "noun", "名词": "noun",
 	"pl": "noun", "npl": "noun", "nounplural": "noun",
 	"v": "verb", "v.": "verb", "verb": "verb", "vb": "verb", "动词": "verb",
-	"vt": "transitive verb", "vt.": "transitive verb", "transitiveverb": "transitive verb",
-	"vi": "intransitive verb", "vi.": "intransitive verb", "intransitiveverb": "intransitive verb",
+	"verbtrans": "transitive verb", "vt": "transitive verb", "vt.": "transitive verb", "transitiveverb": "transitive verb",
+	"verbintrans": "intransitive verb", "vi": "intransitive verb", "vi.": "intransitive verb", "intransitiveverb": "intransitive verb",
 	"modalverb": "modal verb", "modal": "modal verb", "auxiliary": "auxiliary verb",
 	"auxiliaryverb": "auxiliary verb", "auxv": "auxiliary verb",
 	"adj": "adjective", "adj.": "adjective", "adjective": "adjective", "形容词": "adjective",
@@ -99,10 +99,10 @@ const (
 )
 
 var semanticLabels = map[string]SemanticLabel{
-	"seealso": LabelCrossReference, "seealsos": LabelCrossReference,
+	"参见": LabelCrossReference, "参照": LabelCrossReference, "seealso": LabelCrossReference, "seealsos": LabelCrossReference,
 	"crossreference": LabelCrossReference, "crossreferences": LabelCrossReference,
 	"crossref": LabelCrossReference, "reference": LabelCrossReference,
-	"related": LabelRelated, "relatedword": LabelRelated, "relatedwords": LabelRelated,
+	"related": LabelRelated, "relatedentry": LabelRelated, "relatedentries": LabelRelated, "relatedword": LabelRelated, "relatedwords": LabelRelated,
 	"phrase": LabelPhrase, "phrases": LabelPhrase, "convention": LabelPhrase,
 	"conventions": LabelPhrase, "proverb": LabelPhrase, "proverbs": LabelPhrase,
 	"saying": LabelPhrase, "sayings": LabelPhrase, "短语": LabelPhrase,
@@ -115,7 +115,7 @@ var semanticLabels = map[string]SemanticLabel{
 	"antonym": LabelAntonyms, "antonyms": LabelAntonyms,
 	"opposite": LabelAntonyms, "opposites": LabelAntonyms,
 	"example": LabelExamples, "examples": LabelExamples, "examplesentences": LabelExamples,
-	"collocation": LabelCollocations, "collocations": LabelCollocations, "wordcombinations": LabelCollocations,
+	"collocation": LabelCollocations, "collocations": LabelCollocations, "wordcombinations": LabelCollocations, "搭配": LabelCollocations,
 	"usage": LabelUsage, "usagenote": LabelUsage, "usagenotes": LabelUsage, "用法": LabelUsage,
 	"grammar": LabelGrammar, "grammarnote": LabelGrammar, "grammarnotes": LabelGrammar, "语法": LabelGrammar,
 }

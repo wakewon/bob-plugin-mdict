@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"net/url"
 	"strings"
 	"unicode"
 
@@ -36,6 +37,9 @@ func (s *parseState) parseGenericSemanticSections() {
 			continue
 		}
 		title, role, _ := semanticHeading(heading)
+		if role == "" && s.readHeadedList(heading, title) {
+			continue
+		}
 		var content []*html.Node
 		for sibling := heading.NextSibling; sibling != nil; sibling = sibling.NextSibling {
 			if sibling.Type != html.ElementNode {
@@ -54,7 +58,14 @@ func (s *parseState) parseGenericSemanticSections() {
 		var values []string
 		var blocks []entryir.RichBlock
 		for _, node := range content {
-			if node.Data == "ul" || node.Data == "ol" {
+			if (role == LabelRelated || role == LabelCrossReference) && s.textIsAllLinks(node) {
+				for _, link := range QueryAll(node, ParseSelector("a")) {
+					word := firstNonEmpty(localEntryTarget(link), s.textOf(link))
+					if word != "" {
+						values = append(values, word)
+					}
+				}
+			} else if node.Data == "ul" || node.Data == "ol" {
 				for _, item := range QueryAll(node, ParseSelector("li")) {
 					if text := Normalize(s.textOf(item)); text != "" {
 						values = append(values, text)
@@ -72,7 +83,7 @@ func (s *parseState) parseGenericSemanticSections() {
 			s.entry.Sections = append(s.entry.Sections, entryir.Section{
 				Title: title, Body: strings.Join(values, "\n"), Blocks: blocks,
 			})
-		} else {
+		} else if !s.tablePhrases(content, role) {
 			s.storeSemanticValues(role, values)
 		}
 		for _, node := range content {
@@ -105,7 +116,8 @@ func semanticHeading(node *html.Node) (string, SemanticLabel, bool) {
 	if !tagHeading {
 		descriptor := Attr(node, "class") + " " + Attr(node, "id") + " " + Attr(node, "title")
 		descriptorRole := ClassifySemanticLabel(descriptor)
-		if !isUpperHeading(text) && descriptorRole == "" && !strings.Contains(strings.ToLower(descriptor), "head") &&
+		descriptor = strings.ToLower(descriptor)
+		if !isUpperHeading(text) && descriptorRole == "" && !strings.Contains(descriptor, "head") && !strings.Contains(descriptor, "title") &&
 			node.Data != "strong" && node.Data != "b" {
 			return "", "", false
 		}
@@ -128,11 +140,26 @@ func isUpperHeading(text string) bool {
 }
 
 func isSenseOrPOSBoundary(node *html.Node) bool {
-	if classMatchesHint(node, senseClassHints) || classMatchesHint(node, posClassHints) {
+	if classMatchesHint(node, senseClassHints) || classTokenMatches(node, posClassHints) {
 		return true
 	}
 	if isTextLeaf(node) && CanonicalPOS(Text(node, TextOptions{SkipHidden: true})) != "" {
 		return true
 	}
 	return false
+}
+
+// Native navigation accepts the target lookup key. A source fragment selects
+// a position in that entry on the dictionary's page.
+func localEntryTarget(link *html.Node) string {
+	target, ok := strings.CutPrefix(Attr(link, "href"), "entry://")
+	if !ok {
+		return ""
+	}
+	target, _, _ = strings.Cut(target, "#")
+	word, err := url.PathUnescape(target)
+	if err != nil {
+		return ""
+	}
+	return word
 }

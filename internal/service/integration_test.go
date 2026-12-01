@@ -104,10 +104,8 @@ func matchEntrySet(match *service.Match) *entryir.EntrySet {
 // TestRealDictionariesAreDiscoveredAndHealthy checks discovery and, more
 // importantly, containment.
 //
-// A real library contains files this project cannot open — an MDX whose key
-// block info is not zlib-compressed is a newer container revision or an
-// encryption scheme that is not implemented. That is a known boundary, not a
-// test failure. What must hold is that such a file is *isolated*: reported
+// A real library can include truncated files or an unsupported format. Such
+// files must remain isolated from the rest of the library and be reported
 // unavailable, carrying a diagnostic that says why, and leaving every other
 // dictionary working. A file that failed silently, or took the registry down
 // with it, is the defect this guards against.

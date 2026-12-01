@@ -60,7 +60,7 @@ func (s *parseState) definitionRunSenses() []enumBlock {
 		if !classMatchesHint(child, definitionClassHints) {
 			return enumMarker{}, false
 		}
-		if classMatchesHint(child, exampleClassHints) || classMatchesHint(child, senseClassHints) {
+		if isExampleNode(child) || classMatchesHint(child, senseClassHints) {
 			return enumMarker{}, false
 		}
 		return enumMarker{}, true

@@ -5,10 +5,12 @@
 | | Status |
 |---|---|
 | MDX v1.x / v2.x | Supported |
+| MDX v3 | Unsupported |
 | MDD, and multi-volume `.mdd` / `.1.mdd` / `.2.mdd` | Supported, discovered by filename |
 | zlib-compressed blocks | Supported |
 | LZO1X-compressed blocks | Supported |
-| UTF-8 and UTF-16 encodings | Supported |
+| UTF-8, UTF-16, GBK / GB18030 and Big5 | Decoded before key lookup, redirects and record rendering |
+| Header-defined inline style markers | Expanded into HTML for both native and web-layout views |
 | Encrypted key blocks (RIPEMD-128) | Supported by the underlying engine |
 | `@@@LINK=` redirects | Followed, with loop detection |
 | `sound://`, `snd://`, `file://`, bare paths | Resolved against the MDD index |
@@ -48,7 +50,7 @@ anywhere in this repository.
 | Audio files in MDD | 101 727 | 183 907 | 100 211 | — |
 | Parser | `collins-cobuild-overhaul` | `ldoce5pp` | `oald8` | `ode-living-online` |
 
-A fifth profile, `oxford-xml-learner`, covers the Oxford learner's builds that
+The `oxford-xml-learner` profile covers the Oxford learner's builds that
 ship the publisher's own XML element names (`sn-g`, `def`, `chn`, `pron-g`)
 rather than CSS classes. It is a *family* profile: two unrelated repacks in the
 survey corpus share that template exactly, and both go from no recoverable
@@ -64,6 +66,38 @@ BOB_MDICT_TEST_DICTIONARIES=/path/to/dictionaries \
 BOB_MDICT_MATRIX_OUT=/tmp/out \
   go test ./internal/service -run TestCompatibilityMatrix -v
 ```
+
+## Native and web-layout sampling
+
+Across the installed library, the adjacent backup library and the local test
+collection, the December 2026 check covered 103 distinct MDX fingerprints.
+Each was opened and queried in both native Bob mode and HTML-source Markdown
+mode. Across 1,807 distinct dictionary/headword samples, 1,806 produced
+readable output in both modes. Native mode returned 1,295 structured cards
+and 511 plain-text results. The web-mode count includes its normal fallback
+to parsed Markdown. One Oxford Primary appendix stores names in a background
+image and pronunciations in recordings. Its MDX has no text alternative and
+the companion resources are missing.
+
+Native parsing now recognizes POS-headed lists, definition terms with paired
+example paragraphs, sense anchors in print-layout tables, and paired
+source/translation headings in terminology banks. Explicit language or
+translation markup also works across languages that share a script. Thesaurus
+tables can attach related terms to a specific meaning and keep the two sides
+of a word comparison distinct. The two Shogakukan directions share example
+markers and parallel printed lines. The same reader handles both. In the
+web-layout view, linked word-class tabs expose their hidden definitions, and
+repeated groups and printed numbers can recover boundaries when CSS is missing.
+
+To review another library, run the following command.
+
+```sh
+bob-mdict --dictionary-dir /path/to/library --validate-all --validate-out /private/review
+```
+
+Each dictionary's table includes the effective native format and web Markdown
+length. Selected review snapshots contain the rendered web Markdown alongside
+the source and structured result.
 
 ## Unknown dictionaries
 
@@ -147,10 +181,10 @@ numbers rank is where a human reads the entries themselves.
 
 ## What is still weak, and what is correct
 
-Three of the 99 files could not be opened at all. Their key-block info is not
-zlib-compressed, which is what a newer container revision or an unsupported
-key-block encryption looks like from here. They are isolated and reported as
-unavailable; the other 96 are unaffected. MDict v3 is not implemented.
+The earlier survey could open 96 of its 99 MDX files. All three remaining
+files declare MDX 1.2 and store a plain key-block directory with 32-bit
+offsets. The v1 reader now indexes both UTF-16 dictionaries and the GBK
+dictionary, including their padded keys and inline styles.
 
 **A high fallback rate is often the right answer.** Roughly a quarter of the
 corpus is terminology banks, name lists, etymology dictionaries and

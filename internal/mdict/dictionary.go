@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/lib-x/mdx"
+	"golang.org/x/text/encoding"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -63,9 +64,11 @@ type Dictionary struct {
 	// dirName is the containing folder, used for the display title fallback.
 	dirName string
 
-	mu   sync.RWMutex
-	mdx  *mdx.Mdict
-	mdds []*mdx.Mdict
+	mu      sync.RWMutex
+	mdx     *mdx.Mdict
+	entries []*mdx.MDictKeywordEntry
+	format  recordFormat
+	mdds    []*mdx.Mdict
 
 	// exact maps each headword to its first record. exactExtras is allocated
 	// only for keys with duplicate records, so the hundreds of thousands of
@@ -187,35 +190,34 @@ func (d *Dictionary) Load() error {
 	}
 	d.loaded = true
 
-	dict, err := mdx.New(d.mdxPath)
+	dict, entries, format, err := openIndexed(d.mdxPath)
 	if err != nil {
-		d.err = fmt.Errorf("open mdx: %w", err)
-		d.markUnavailable(d.err)
-		return d.err
+		d.err = err
+		d.markUnavailable(err)
+		return err
 	}
-	// PrepareForExternalIndex reads the key and record blocks without building
-	// the engine's own lookup tables. Those tables are three maps over every
-	// entry, one of which only serves resource files and is pure overhead for
-	// an MDX. Indexing here instead costs two maps rather than three, which on
-	// a large library is hundreds of megabytes of resident memory.
-	if err := dict.PrepareForExternalIndex(); err != nil {
-		d.err = fmt.Errorf("build mdx index: %w", err)
-		d.markUnavailable(d.err)
-		return d.err
-	}
-	entries, err := dict.GetKeyWordEntries()
-	if err != nil {
-		d.err = fmt.Errorf("read mdx entries: %w", err)
-		d.markUnavailable(d.err)
-		return d.err
-	}
+	d.entries = entries
+	d.format = format
 	linkRecordEnds(entries)
 	d.exact = make(map[string]*mdx.MDictKeywordEntry, len(entries))
 	d.exactExtras = make(map[string][]*mdx.MDictKeywordEntry)
 	d.folded = make(map[string]*mdx.MDictKeywordEntry)
+	var decoder *encoding.Decoder
+	if format.charset != nil {
+		decoder = format.charset.NewDecoder()
+	}
 	for _, entry := range entries {
 		if entry == nil {
 			continue
+		}
+		if decoder != nil {
+			key, err := decoder.String(entry.KeyWord)
+			if err != nil {
+				d.err = fmt.Errorf("decode %s key: %w", format.name, err)
+				d.markUnavailable(d.err)
+				return d.err
+			}
+			entry.KeyWord = key
 		}
 		if _, exists := d.exact[entry.KeyWord]; !exists {
 			d.exact[entry.KeyWord] = entry
@@ -238,17 +240,19 @@ func (d *Dictionary) Load() error {
 	d.mdx = dict
 
 	title := strings.TrimSpace(dict.Title())
-	if title == "" {
+	if title == "" || strings.EqualFold(title, "Title (No HTML code allowed)") {
 		title = d.dirName
 	}
 	d.info.Title = title
 	d.info.Description = strings.TrimSpace(dict.Description())
-	d.info.EntryCount = dict.GetKeyWordEntriesSize()
+	d.info.EntryCount = int64(len(entries))
 	d.info.Version = dict.Version()
 	d.info.CreatedAt = dict.CreationDate()
 	d.info.Encoding = "UTF-8"
 	if dict.IsUTF16() {
 		d.info.Encoding = "UTF-16"
+	} else if format.charset != nil {
+		d.info.Encoding = format.name
 	}
 	d.info.Health = HealthOK
 	d.info.LoadedAt = time.Now()
@@ -256,22 +260,10 @@ func (d *Dictionary) Load() error {
 	// MDD volumes are optional. A missing or broken volume degrades audio and
 	// images but must never take the dictionary itself down.
 	d.mddIdx = make(map[string]mddLocation)
-	for i, mddPath := range d.mddPaths {
-		volume, err := mdx.New(mddPath)
+	for _, mddPath := range d.mddPaths {
+		volume, entries, _, err := openIndexed(mddPath)
 		if err != nil {
-			d.info.Diagnostics = append(d.info.Diagnostics,
-				fmt.Sprintf("MDD %s could not be opened: %v", filepath.Base(mddPath), err))
-			continue
-		}
-		if err := volume.PrepareForExternalIndex(); err != nil {
-			d.info.Diagnostics = append(d.info.Diagnostics,
-				fmt.Sprintf("MDD %s index failed: %v", filepath.Base(mddPath), err))
-			continue
-		}
-		entries, err := volume.GetKeyWordEntries()
-		if err != nil {
-			d.info.Diagnostics = append(d.info.Diagnostics,
-				fmt.Sprintf("MDD %s entries unreadable: %v", filepath.Base(mddPath), err))
+			d.info.Diagnostics = append(d.info.Diagnostics, fmt.Sprintf("MDD %s: %v", filepath.Base(mddPath), err))
 			continue
 		}
 		linkRecordEnds(entries)
@@ -291,7 +283,6 @@ func (d *Dictionary) Load() error {
 				d.mddIdx[key] = mddLocation{volume: idx, entry: entry}
 			}
 		}
-		_ = i
 	}
 	d.info.HasMDD = len(d.mdds) > 0
 	d.info.MDDVolumes = len(d.mdds)
@@ -343,7 +334,7 @@ type LookupResult struct {
 	MatchedKey string
 	// RedirectedFrom is the original key when redirection was followed.
 	RedirectedFrom string
-	// HTML is the raw record content.
+	// HTML is the decoded record with any header-defined inline styles expanded.
 	HTML []byte
 	// RawRecordOrdinal is the one-based source position among exact records
 	// with the same MatchedKey. It is stable diagnostic provenance, not the
@@ -450,6 +441,9 @@ func (d *Dictionary) resolveRecords(word, original string, depth int, seen map[s
 	var firstErr error
 	for index, entry := range entries {
 		content, err := d.mdx.ResolveEntry(entry)
+		if err == nil && d.format.charset != nil {
+			content, err = d.format.charset.NewDecoder().Bytes(content)
+		}
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -470,7 +464,7 @@ func (d *Dictionary) resolveRecords(word, original string, depth int, seen map[s
 		}
 		result := &LookupResult{
 			MatchedKey:        key,
-			HTML:              content,
+			HTML:              d.format.expandStyles(content),
 			RawRecordOrdinal:  index + 1,
 			RecordStartOffset: entry.RecordStartOffset,
 		}
@@ -605,13 +599,9 @@ func (d *Dictionary) Prefix(prefix string, limit int) []string {
 		return nil
 	}
 	d.mu.RLock()
-	dict := d.mdx
+	entries := d.entries
 	d.mu.RUnlock()
-	if dict == nil || limit <= 0 {
-		return nil
-	}
-	entries, err := dict.GetKeyWordEntries()
-	if err != nil {
+	if len(entries) == 0 || limit <= 0 {
 		return nil
 	}
 	lower := foldKey(prefix)
@@ -639,6 +629,8 @@ func (d *Dictionary) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.mdx = nil
+	d.entries = nil
+	d.format = recordFormat{}
 	d.mdds = nil
 	d.mddIdx = nil
 	d.exact = nil
@@ -665,13 +657,9 @@ func (d *Dictionary) SampleKeys(limit int) []string {
 		return nil
 	}
 	d.mu.RLock()
-	dict := d.mdx
+	entries := d.entries
 	d.mu.RUnlock()
-	if dict == nil {
-		return nil
-	}
-	entries, err := dict.GetKeyWordEntries()
-	if err != nil || len(entries) == 0 {
+	if len(entries) == 0 {
 		return nil
 	}
 	// Stride across the whole index rather than taking a prefix: the first

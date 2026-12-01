@@ -57,13 +57,13 @@ func (s *parseState) pronunciationFromNode(node *html.Node, rule compiledPronunc
 
 	if !rule.ipa.IsEmpty() {
 		for _, ipaNode := range QueryAllNested(node, rule.ipa) {
-			if candidate := CleanIPA(Text(ipaNode, TextOptions{SkipHidden: true})); candidate != "" {
+			if candidate := CleanIPA(Text(ipaNode, TextOptions{SkipHidden: true, LiteralInline: true})); candidate != "" {
 				item.IPA = candidate
 				break
 			}
 		}
 	} else {
-		item.IPA = CleanIPA(Text(node, TextOptions{SkipHidden: true}))
+		item.IPA = CleanIPA(Text(node, TextOptions{SkipHidden: true, LiteralInline: true}))
 	}
 	// A profile selector can legitimately point at an audio-only link.
 	if item.IPA != "" && !LooksLikeIPA(item.IPA) && len([]rune(item.IPA)) > 40 {
@@ -196,7 +196,7 @@ func (s *parseState) pronunciationsGeneric() []entryir.Pronunciation {
 
 		// Only consider leafy nodes for IPA so an outer wrapper does not
 		// swallow the whole pronunciation block as one transcription.
-		if isTextLeaf(node) {
+		if isTextLeaf(node) && !classTokenMatches(node, []string{"foreign", "orth"}) {
 			text := Text(node, TextOptions{SkipHidden: true})
 			if LooksLikeIPA(text) {
 				item.ipa = CleanIPA(text)

@@ -67,6 +67,9 @@ type TextOptions struct {
 	SkipNodes map[*html.Node]struct{}
 	// SkipHidden drops nodes hidden with inline styles.
 	SkipHidden bool
+	// LiteralInline preserves authored spacing across inline markup in lexical
+	// strings such as syllabified headwords and stress-highlighted IPA.
+	LiteralInline bool
 	// Separator is inserted between block-level elements.
 	Separator string
 }
@@ -95,7 +98,11 @@ func collectText(node *html.Node, opts TextOptions, builder *strings.Builder, is
 		if _, skipped := opts.SkipNodes[node]; skipped {
 			return
 		}
-		writeBoundaryAware(builder, node.Data)
+		if opts.LiteralInline {
+			builder.WriteString(node.Data)
+		} else {
+			writeBoundaryAware(builder, node.Data)
+		}
 		return
 	case html.ElementNode:
 		if node.Data == "script" || node.Data == "style" || node.Data == "head" {

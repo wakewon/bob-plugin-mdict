@@ -130,8 +130,10 @@ the audio itself and offers no such controls.
 
 **Markdown (web layout)** shows the page the way the dictionary's publisher
 designed it, so it looks closest to the original dictionary. If `/list` marks a
-dictionary as missing stylesheets (`缺少样式表`), copy its `.css` files next to
-the `.mdx` and rescan for a better result.
+dictionary as missing stylesheets (`缺少样式表`), put the listed `.css` files
+beside its `.mdx` and rescan. For a symlinked MDX, the service also checks
+beside the original file. Without a layout sheet, repeated senses and examples
+can still appear as separate paragraphs.
 
 ### Clicking words and playing audio
 

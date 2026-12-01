@@ -208,15 +208,15 @@ func renderDictionary(dictionary DictionaryResult, run *Run, paths map[string]st
 	}
 
 	out.WriteString("## Validated records\n\n")
-	out.WriteString("| key | records | senses | defs | tr | ex | ret | dup | largest field | signals | snapshot |\n")
-	out.WriteString("|---|---:|---:|---:|---:|---:|---:|---:|---|---|---|\n")
+	out.WriteString("| key | records | native format | web Markdown characters | senses | defs | tr | ex | ret | dup | largest field | signals | snapshot |\n")
+	out.WriteString("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|---|\n")
 	for _, snapshot := range dictionary.Snapshots {
 		link := ""
 		if path, ok := paths[snapshot.identity()]; ok {
 			link = "[open](../" + path + ")"
 		}
-		fmt.Fprintf(&out, "| %s | %d | %d | %d | %d | %d | %.0f%% | %.0f%% | %s %.0f%% | %s | %s |\n",
-			escapeCell(snapshot.Key), snapshot.Records,
+		fmt.Fprintf(&out, "| %s | %d | %s | %d | %d | %d | %d | %d | %.0f%% | %.0f%% | %s %.0f%% | %s | %s |\n",
+			escapeCell(snapshot.Key), snapshot.Records, snapshot.NativeFormat, snapshot.WebMarkdownRunes,
 			snapshot.Fields.Senses+snapshot.Fields.Subsenses, snapshot.Fields.Definitions,
 			snapshot.Fields.Translations, snapshot.Fields.Examples,
 			100*snapshot.Metrics.Retention, 100*snapshot.Metrics.Duplication,
@@ -315,6 +315,10 @@ func renderSnapshot(snapshot Snapshot, run *Run) string {
 	out.WriteString("---\n\n")
 	out.WriteString(indentQuote(snapshot.markdown))
 	out.WriteString("\n---\n")
+
+	out.WriteString("\n## Web-layout Markdown rendering\n\n")
+	out.WriteString(indentQuote(snapshot.webMarkdown))
+	out.WriteString("\n")
 
 	out.WriteString("\n## Plain Text rendering\n\n")
 	out.WriteString("Rendered directly from the canonical EntrySet by `internal/textrender`.\n\n```text\n")

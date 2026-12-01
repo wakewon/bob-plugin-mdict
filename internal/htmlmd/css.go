@@ -96,6 +96,11 @@ func ParseStylesheet(src []byte) *Stylesheet {
 		grammar, _, data := parser.Next()
 		switch grammar {
 		case css.ErrorGrammar:
+			// The parser consumes an invalid declaration and can resume
+			// at the next one. A read error or EOF finishes the sheet.
+			if parser.HasParseError() {
+				continue
+			}
 			return sheet
 		case css.BeginAtRuleGrammar:
 			if skipDepth > 0 || !appliesAtRule(string(data), parser.Values()) {
@@ -634,7 +639,7 @@ func inlineDeclarations(style string) []declaration {
 	var out []declaration
 	for {
 		grammar, _, data := parser.Next()
-		if grammar == css.ErrorGrammar {
+		if grammar == css.ErrorGrammar && !parser.HasParseError() {
 			return out
 		}
 		if grammar != css.DeclarationGrammar {

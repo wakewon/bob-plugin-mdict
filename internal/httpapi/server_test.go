@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -260,7 +261,7 @@ func TestV2LookupPlainAndAutomaticBobFallbackAreAdditive(t *testing.T) {
 	}
 	handler := newTestServerForDir(t, root)
 
-	lookup := func(format string) struct {
+	lookup := func(format string, extras bool) struct {
 		Matches         []json.RawMessage `json:"matches"`
 		Plain           string            `json:"plain"`
 		Bob             json.RawMessage   `json:"bob"`
@@ -269,7 +270,7 @@ func TestV2LookupPlainAndAutomaticBobFallbackAreAdditive(t *testing.T) {
 		t.Helper()
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, newRequest(http.MethodPost, "/v2/lookup", strings.NewReader(
-			`{"query":"flimber","format":"`+format+`","limit":1}`)))
+			fmt.Sprintf(`{"query":"flimber","format":%q,"limit":1,"includeExtras":%t}`, format, extras))))
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("%s status=%d body=%s", format, recorder.Code, recorder.Body.String())
 		}
@@ -285,7 +286,7 @@ func TestV2LookupPlainAndAutomaticBobFallbackAreAdditive(t *testing.T) {
 		return payload
 	}
 
-	explicit := lookup("plain")
+	explicit := lookup("plain", true)
 	if explicit.EffectiveFormat != "plain" || explicit.Plain == "" || len(explicit.Matches) != 1 || len(explicit.Bob) != 0 {
 		t.Fatalf("explicit Plain response = %+v", explicit)
 	}
@@ -293,10 +294,15 @@ func TestV2LookupPlainAndAutomaticBobFallbackAreAdditive(t *testing.T) {
 		t.Fatalf("Plain did not preserve paragraph blocks:\n%s", explicit.Plain)
 	}
 
-	fallback := lookup("bob")
+	fallback := lookup("bob", true)
 	if fallback.EffectiveFormat != "plain" || fallback.Plain != explicit.Plain || len(fallback.Bob) != 0 {
 		t.Fatalf("Bob fallback response = %+v", fallback)
 	}
+	trimmed := lookup("bob", false)
+	if trimmed.EffectiveFormat != "plain" || trimmed.Plain != explicit.Plain {
+		t.Fatalf("hiding extras removed the only article: %+v", trimmed)
+	}
+
 }
 
 // multiRecordMode means the same thing in both presentations. What differs is

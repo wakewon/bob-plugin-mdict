@@ -45,9 +45,11 @@ func (s *parseState) applySectionItems(section *html.Node, rule compiledSection)
 		lemma := cleanLemma(s.firstText(node, rule.lemma))
 		body := ""
 		if !rule.body.IsEmpty() {
-			body = s.firstText(node, rule.body)
+			if target := Query(node, rule.body); target != nil {
+				body = Text(target, TextOptions{SkipHidden: true})
+			}
 		} else {
-			body = Normalize(s.textOf(node))
+			body = Text(node, TextOptions{SkipHidden: true})
 		}
 		body = cleanLemma(body)
 		if lemma != "" && strings.HasPrefix(body, lemma) {
@@ -86,13 +88,13 @@ func (s *parseState) applySectionRule(node *html.Node, rule compiledSection) {
 			richRoot = bodyNodes[0]
 		}
 		for _, bodyNode := range bodyNodes {
-			if text := Normalize(s.textOf(bodyNode)); text != "" {
+			if text := Text(bodyNode, TextOptions{SkipHidden: true}); text != "" {
 				parts = append(parts, text)
 			}
 		}
 		body = strings.Join(parts, " ")
 	} else {
-		body = Normalize(s.textOf(node))
+		body = Text(node, TextOptions{SkipHidden: true})
 	}
 	body = cleanLemma(body)
 	// The lemma is usually the opening words of the block; do not print it twice.
@@ -263,7 +265,7 @@ func (s *parseState) applyFormRule(container *html.Node, rule compiledForm) {
 			slots = append(slots, slot{isLabel: true, text: Normalize(s.textOf(node)), node: node})
 			return false
 		case !rule.word.IsEmpty() && rule.word.Matches(node):
-			slots = append(slots, slot{text: Normalize(s.textOf(node)), node: node})
+			slots = append(slots, slot{text: strings.TrimRight(s.textOf(node), ",;，； "), node: node})
 			return false
 		}
 		return true

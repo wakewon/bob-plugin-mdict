@@ -62,6 +62,7 @@
         "region": "auto",
         "ipa": [
           ".phon-gb",
+          ".phon-us",
           ".phon-usgb"
         ],
         "audio": [
@@ -85,7 +86,8 @@
       ".z_n"
     ],
     "definition": [
-      ".def-g .d"
+      ".def-g .d",
+      ".def-g .ud"
     ],
     "definitionStrip": [
       ".label-g"
@@ -153,7 +155,7 @@
   {
     "id": "ldoce5pp",
     "name": "Longman Dictionary of Contemporary English 5++ (bilingual)",
-    "presentationCSS": ".asset_intro,.foldsign,.lm5ppMenu,.lm5pp_popup{display:none}",
+    "presentationCSS": ".asset_intro,.foldsign,.lm5ppMenu,.lm5pp_popup,.LDOCEVERSIONLOGO_5,.LDOCEVERSIONLOGO_new{display:none!important} .ldoceEntry .cn_txt{display:inline} .ldoceEntry .EXAMPLE .cn_txt,.ldoceEntry .BoxPanel{display:block}",
     "match": {
       "titleContains": [
         "LDOCE",
@@ -295,7 +297,7 @@
   {
     "id": "collins-cobuild-overhaul",
     "name": "Collins COBUILD Advanced Learner's Dictionary (bilingual overhaul)",
-    "presentationCSS": ".trend{display:none} .word_entry>.pron .pron:after{content:\"/\"} .word_entry>.pron:after{content:none}",
+    "presentationCSS": ".trend{display:none} .caption .def_cn.cn_after{display:inline} .example li p:last-child{display:block} .word_entry>.pron .pron:after{content:\"/\"} .word_entry>.pron:after{content:none}",
     "match": {
       "titleContains": [
         "Collins",
@@ -393,7 +395,7 @@
   {
     "id": "ode-living-online",
     "name": "Oxford Living Dictionaries / Oxford Dictionary of English (online)",
-    "presentationCSS": ".moreInfo,.sectionswitch{display:none}",
+    "presentationCSS": ".sectionswitch,.moreInfo .switchbutton,.moreInfo .mini{display:none!important} .examples .moreInfo,.synonyms .moreInfo{display:block;font-weight:bold} .moreInfo + .exg{display:block!important}",
     "match": {
       "titleContains": [
         "Oxford Living",
@@ -504,6 +506,20 @@
     ],
     "root": [
       ".entryWrapper"
+    ],
+    "forms": [
+      {
+        "container": [
+          ".pos-inflections"
+        ],
+        "label": [
+          ".inflection-type"
+        ],
+        "word": [
+          ".inflection-text"
+        ],
+        "name": "Forms"
+      }
     ]
   },
   {
@@ -626,6 +642,117 @@
         ],
         "kind": "generic",
         "title": "See also"
+      }
+    ]
+  },
+  {
+    "id": "sectioned-print-article",
+    "name": "Print articles with a synopsis and nested numbered sections",
+    "match": {
+      "selectors": [
+        ".subheading .eSynop",
+        ".main_content_text .sect1"
+      ]
+    },
+    "partBlock": [
+      "section[role=article]"
+    ],
+    "pos": [
+      ".eSynop i .bodyi"
+    ],
+    "sense": [
+      ".sect2"
+    ],
+    "subsense": [
+      ".sect3"
+    ],
+    "senseNumber": [
+      ".sHead",
+      ".sHead2"
+    ],
+    "definition": [
+      ".sect1 p"
+    ],
+    "example": [
+      ".sect1 p i"
+    ]
+  },
+  {
+    "id": "nested-lexical-groups",
+    "name": "Nested POS, definition and example groups",
+    "match": {
+      "selectors": [
+        ".e .hg .hw",
+        ".sg .se1 .se2 .df"
+      ]
+    },
+    "root": [
+      ".e"
+    ],
+    "headword": [
+      ".hg .hw"
+    ],
+    "ignore": [
+      ".syllabified",
+      "a[href=#topAnchor]"
+    ],
+    "pronunciation": [
+      {
+        "selector": [
+          ".hg .pr"
+        ],
+        "region": "other",
+        "noAudio": true
+      }
+    ],
+    "partBlock": [
+      ".sg .se1"
+    ],
+    "pos": [
+      ".posg .pos"
+    ],
+    "sense": [
+      ".se2"
+    ],
+    "definition": [
+      ".df"
+    ],
+    "labels": [
+      ".reg",
+      ".ge",
+      ".sj"
+    ],
+    "example": [
+      ".eg"
+    ],
+    "exampleText": [
+      ".ex"
+    ],
+    "sections": [
+      {
+        "selector": [
+          ".subentryblock .phrase"
+        ],
+        "kind": "phrase",
+        "lemma": [
+          ".l"
+        ],
+        "body": [
+          ".df"
+        ]
+      },
+      {
+        "selector": [
+          ".subentryblock .derivative"
+        ],
+        "kind": "generic",
+        "title": "Derivatives"
+      },
+      {
+        "selector": [
+          ".etym"
+        ],
+        "kind": "etymology"
       }
     ]
   }

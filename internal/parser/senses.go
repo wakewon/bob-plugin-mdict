@@ -16,7 +16,14 @@ func (s *parseState) parseParts() {
 	if s.profile != nil && !s.profile.sense.IsEmpty() {
 		s.parsePartsFromProfile()
 	}
-	if len(s.entry.Parts) == 0 && !s.partsHandled {
+	// Generic POS-headed lists have already been lifted out with the
+	// headings. Continue parsing when the remaining body holds other senses.
+	needsGeneric := len(s.entry.Parts) == 0
+	if s.profile == nil && !needsGeneric {
+		remainder := strings.Trim(s.textOf(s.doc), "\x00 ")
+		needsGeneric = remainder != "" && remainder != s.entry.Headword
+	}
+	if needsGeneric && !s.partsHandled {
 		s.parsePartsGeneric()
 	}
 	// Prune parts that ended up with nothing readable in them.
@@ -55,7 +62,21 @@ func (s *parseState) parsePartsFromProfile() {
 			continue
 		}
 		pos := s.posOf(block)
-		grammar := s.firstText(block, s.profile.grammar)
+		// A qualifier inside a particular sense applies only there. Promoting
+		// it to Part.Grammar would label every sibling meaning the same way.
+		grammar := ""
+		if !s.profile.grammar.IsEmpty() {
+			Walk(block, func(n *html.Node) bool {
+				if grammar != "" || (n != block && s.profile.sense.Matches(n)) {
+					return false
+				}
+				if s.profile.grammar.Matches(n) {
+					grammar = s.textOf(n)
+					return false
+				}
+				return true
+			})
+		}
 
 		senseNodes := QueryAll(block, s.profile.sense)
 		if len(senseNodes) == 0 {
@@ -245,9 +266,8 @@ func (s *parseState) storeSemanticSense(node *html.Node, role SemanticLabel) {
 	if body == "" {
 		body = Normalize(s.textOf(node))
 	}
-	// Remove the visual section label and source number from fallback text.
+	// Remove the visual section label from fallback text.
 	body = strings.TrimSpace(strings.TrimPrefix(body, s.rawPOSLabel(node)))
-	body = strings.TrimSpace(strings.TrimPrefix(body, sense.Number))
 	lemma := ""
 	for _, selector := range []string{".phrase", ".REFHWD", ".PHRVBHWD", "strong", "b", "a"} {
 		if candidate := Query(node, ParseSelector(selector)); candidate != nil {
@@ -268,13 +288,13 @@ func (s *parseState) storeSemanticSense(node *html.Node, role SemanticLabel) {
 	case LabelRelated:
 		s.entry.Related = append(s.entry.Related, splitList(stripLeadingMarker(firstNonEmpty(body, lemma)))...)
 	case LabelPhrase:
-		s.entry.Phrases = appendPhrase(s.entry.Phrases, lemma, body)
+		s.entry.Phrases = appendSensePhrase(s.entry.Phrases, lemma, body, sense)
 	case LabelIdiom:
-		s.entry.Idioms = appendPhrase(s.entry.Idioms, lemma, body)
+		s.entry.Idioms = appendSensePhrase(s.entry.Idioms, lemma, body, sense)
 	case LabelPhrasalVerb:
-		s.entry.PhrasalVerbs = appendPhrase(s.entry.PhrasalVerbs, lemma, body)
+		s.entry.PhrasalVerbs = appendSensePhrase(s.entry.PhrasalVerbs, lemma, body, sense)
 	case LabelDerivative:
-		s.entry.Derivatives = appendPhrase(s.entry.Derivatives, lemma, body)
+		s.entry.Derivatives = appendSensePhrase(s.entry.Derivatives, lemma, body, sense)
 	case LabelSynonyms:
 		s.entry.Synonyms = append(s.entry.Synonyms, splitList(stripLeadingMarker(firstNonEmpty(body, lemma)))...)
 	case LabelAntonyms:
@@ -296,6 +316,18 @@ func (s *parseState) storeSemanticSense(node *html.Node, role SemanticLabel) {
 	}
 }
 
+func appendSensePhrase(phrases []entryir.PhraseEntry, lemma, body string, sense entryir.Sense) []entryir.PhraseEntry {
+	if sense.Definition != "" && sense.Translation != "" {
+		body = strings.Join(nonEmpty(body, sense.Translation), " — ")
+	}
+	previous := len(phrases)
+	phrases = appendPhrase(phrases, lemma, body)
+	if len(phrases) > previous {
+		phrases[previous].Examples = sense.Examples
+	}
+	return phrases
+}
+
 func confidenceForPOS(pos string) float64 {
 	if pos == "" {
 		return 0.6
@@ -307,7 +339,7 @@ func (s *parseState) appendPart(part entryir.Part) {
 	// Merge into an existing part with the same label so a dictionary that
 	// splits one verb across several blocks still reads as one section.
 	for i := range s.entry.Parts {
-		if s.entry.Parts[i].POS == part.POS {
+		if s.entry.Parts[i].POS == part.POS && s.entry.Parts[i].Grammar == part.Grammar {
 			s.entry.Parts[i].Senses = append(s.entry.Parts[i].Senses, part.Senses...)
 			return
 		}
@@ -343,7 +375,22 @@ func (s *parseState) senseFromNodeShallow(node *html.Node) entryir.Sense {
 }
 
 func (s *parseState) fillSense(sense *entryir.Sense, node *html.Node) {
-	sense.Number = ParseSenseNumber(s.firstText(node, s.profile.senseNumber))
+	// Remove the selected marker itself. The definition may legitimately
+	// start with that same letter or digit ("a small ...", "100 metres").
+	for _, number := range QueryAll(node, s.profile.senseNumber) {
+		label := s.textOf(number)
+		value := ParseSenseNumber(label)
+		if value == "" {
+			if marker, ok := markerOnly(label); ok {
+				value = marker.Text
+			}
+		}
+		if value != "" {
+			sense.Number = value
+			number.Parent.RemoveChild(number)
+			break
+		}
+	}
 	sense.Topic = s.firstText(node, s.profile.topic)
 
 	// Examples are extracted then detached, so the definition text that follows
@@ -354,7 +401,25 @@ func (s *parseState) fillSense(sense *entryir.Sense, node *html.Node) {
 	// register labels of their own ("ditch [slang]") which would otherwise be
 	// read as labels of the sense itself.
 	for _, synNode := range QueryAll(node, s.profile.synonyms) {
-		sense.Synonyms = append(sense.Synonyms, splitList(stripLeadingMarker(s.textOf(synNode)))...)
+		line := s.textOf(synNode)
+		// Some reference boxes share a style for synonyms and comparison
+		// pointers. An explicit direction with linked headwords states the
+		// relationship more precisely than the shared selector.
+		crossref := false
+		for _, intro := range []string{"see also ", "see ", "compare ", "more at ", "idm see ", "collocations at "} {
+			if strings.HasPrefix(strings.ToLower(line), intro) {
+				for _, link := range QueryAll(synNode, ParseSelector("a[href^=entry://]")) {
+					if word := s.textOf(link); word != "" {
+						s.entry.CrossReferences = append(s.entry.CrossReferences, word)
+						crossref = true
+					}
+				}
+				break
+			}
+		}
+		if !crossref {
+			sense.Synonyms = append(sense.Synonyms, splitList(stripLeadingMarker(line))...)
+		}
 		if synNode.Parent != nil {
 			synNode.Parent.RemoveChild(synNode)
 		}
@@ -405,7 +470,6 @@ func (s *parseState) fillSense(sense *entryir.Sense, node *html.Node) {
 	dedupeStrings(&translations)
 	sense.Definition = Normalize(strings.Join(definitions, " "))
 	sense.Translation = Normalize(strings.Join(translations, " "))
-	sense.Definition = stripLeadingNumber(sense.Definition, sense.Number)
 
 	dedupeStrings(&sense.Labels)
 	dedupeStrings(&sense.Patterns)
@@ -421,14 +485,25 @@ func (s *parseState) examplesIn(node *html.Node, detach bool) []entryir.Example 
 	var out []entryir.Example
 	nodes := QueryAll(node, s.profile.example)
 	for _, exNode := range nodes {
+		container := exNode
+		// A print edition can use a standalone italic paragraph for a
+		// quotation, and the same italics for words inside a definition.
+		// Detach the complete example paragraph, including its punctuation.
+		if (exNode.Data == "i" || exNode.Data == "em") && exNode.Parent != nil && exNode.Parent.Data == "p" {
+			remainder := Text(exNode.Parent, TextOptions{SkipNodes: map[*html.Node]struct{}{exNode: {}}, SkipHidden: true})
+			if strings.Trim(remainder, " .,;:!?。") != "" {
+				continue
+			}
+			container = exNode.Parent
+		}
 		example := s.exampleFromNode(exNode)
 		if example.Text != "" || example.Translation != "" {
 			if len(out) < s.opts.MaxExamplesPerSense {
 				out = append(out, example)
 			}
 		}
-		if detach && exNode.Parent != nil {
-			exNode.Parent.RemoveChild(exNode)
+		if detach && container.Parent != nil {
+			container.Parent.RemoveChild(container)
 		}
 	}
 	return out
@@ -481,17 +556,4 @@ func stripLeadingMarker(text string) string {
 		}
 	}
 	return strings.Trim(trimmed, " :：,，")
-}
-
-// stripLeadingNumber removes a sense number that the definition text repeats.
-func stripLeadingNumber(text, number string) string {
-	if number == "" || text == "" {
-		return text
-	}
-	for _, prefix := range []string{number + ". ", number + ".", number + " ", number} {
-		if strings.HasPrefix(text, prefix) {
-			return strings.TrimSpace(text[len(prefix):])
-		}
-	}
-	return text
 }

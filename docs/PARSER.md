@@ -162,7 +162,7 @@ them.
 | `match.titleContains` | Weak hint. Repacks rename themselves, so never rely on it alone. |
 | `root` | Narrow to the first match. Use when one record holds several regional editions of the same entry. |
 | `ignore` | Chrome to delete before anything else runs: fold buttons, speaker icons, frequency bars. |
-| `presentationCSS` | A stylesheet for the web-layout Markdown view only, applied after the dictionary's own. Use it to hide interface chrome that stays visible with the real stylesheet — tab labels of collapsed panels, toggle buttons, script-drawn charts. It does not affect parsing, and it is not a substitute for a dictionary's missing stylesheet: `/v2/dictionaries` reports those so the user can install them. |
+| `presentationCSS` | A stylesheet applied after the dictionary's own in the web-layout Markdown view. It can hide toggle buttons and reveal translations, examples or synonyms already present in a collapsed panel. `/v2/dictionaries` reports missing dictionary stylesheets. |
 | `headword` | The entry's own headword. |
 | `translation` | Nodes holding a translation of neighbouring text, lifted out instead of concatenated into it. |
 | `pronunciation[]` | `selector`, `region` (`uk`/`us`/`neutral`/`other`/`auto`), `ipa`, `audio` (attribute names), `noAudio`. IPA and audio provenance become separate IR fields. |
@@ -182,7 +182,8 @@ them.
 Knowing this explains most surprises:
 
 1. `root` narrows the tree.
-2. `ignore` and inline-hidden nodes are removed.
+2. Strip publisher chrome. The generic reader checks linked ARIA tabs for
+   word classes, definitions and examples before removing hidden panels.
 3. Headword, pronunciations, forms, word family.
 4. **Sections are extracted and detached.** Idioms and phrasal verbs contain
    sense-shaped markup; removing them first is what stops those senses being
@@ -216,9 +217,14 @@ dropped.
 
 ## Before you write a profile
 
-The generic parser recovers senses from four kinds of evidence in turn — class
-names, visible numbering, `<ol>`/`<dl>`, and a repeated definition element —
-and lifts glosses out of bilingual entries by script when no profile names them.
+The generic parser checks explicit relationships first. Examples include a
+word class followed by a definition list, a thesaurus table with labelled
+columns, a tab linked to its example panel, and print layouts with numbered
+glosses and marked example lines. Comparisons and example pairs keep both
+sides attached to the sense that introduced them. Untyped entries still pass
+through class names, visible numbering, lists and repeated definition
+elements. Language labels and translation markup can distinguish a bilingual
+pair even when the two languages share a script.
 Whatever evidence located the senses, the material *between* one sense and the
 next is treated as belonging to the first: a great many dictionaries keep the
 definition in one element and the examples in the elements after it, where no

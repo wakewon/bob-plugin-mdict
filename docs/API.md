@@ -63,9 +63,9 @@ port; it is not required to equal the independently packaged plugin commit.
 ```
 
 `missingStylesheets` (omitted when empty) lists local stylesheets that the
-dictionary's sampled records link to but that are neither beside the MDX nor in
-an MDD. It is measured at rescan from the same records that choose the parser
-profile. Only `markdownSource: "html"` uses stylesheets, so a dictionary with
+dictionary's sampled records reference and the service cannot find beside the
+installed MDX, beside its symlink target, or in its MDD volumes. Rescans use
+the same sample for this check and for parser profile selection. Only `markdownSource: "html"` uses stylesheets, so a dictionary with
 missing ones is still fully usable; copying the named files next to the MDX and
 rescanning improves that view.
 
@@ -253,19 +253,19 @@ selectors name the same record in both views.
 
 Each shown record's HTML is converted by `internal/htmlmd`:
 
-- The record's `<link>` stylesheets are read from the dictionary folder, then
-  from the MDD, and inline `<style>` blocks apply too. Only `display`,
-  `visibility`, `font-weight`, `font-style`, `list-style`, horizontal
-  margins/padding and `::before`/`::after` string content are interpreted,
-  with the normal cascade (importance, inline style, specificity, order).
+- The service looks for linked stylesheets beside the installed MDX, beside its
+  symlink target, then in the MDD. Inline `<style>` blocks also apply. The
+  converter reads display, visibility, emphasis, list markers, horizontal
+  spacing and generated text. It also uses float and position to place labels
+  alongside their definitions. Rules follow the normal CSS cascade.
   Conditional `@media` blocks and state selectors such as `:hover` are skipped.
   A parser profile may add a `presentationCSS` stylesheet after the
-  dictionary's own, which hides interface chrome.
+  dictionary's own to hide controls and reveal static translations or examples.
 - A profile's `root` narrows the record as it does for parsing.
-- `sound://` links and `<audio>` become `[🔊](loopback URL)` after the text
-  they wrapped; `entry://`, `bword://`, in-page and script links are unwrapped
-  to their text; MDD images use loopback URLs; remote and `data:` images and
-  remote stylesheets are dropped, so rendering never touches the network.
+- Resolved `sound://`, `snd://` and `<audio>` references become audio links.
+  Without the lookup helper, `entry://` and `bword://` links retain their text.
+  In-page and script links also retain their text. MDD images use loopback URLs. Unavailable images retain
+  their HTML alternative text. Rendering fetches no remote images or stylesheets.
 - Tables without a header row that are not a full grid of simple cells are
   layout, and are flattened into lines.
 

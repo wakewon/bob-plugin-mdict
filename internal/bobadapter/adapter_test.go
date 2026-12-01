@@ -732,3 +732,39 @@ func TestBobGrammarVisibility(t *testing.T) {
 		t.Errorf("grammar should be hidden when disabled:\n%s", out.Parts[0].Means[0])
 	}
 }
+
+func TestHideExtrasPreservesTheArticleBody(t *testing.T) {
+	opts := DefaultOptions()
+	opts.IncludeExtras = false
+	entry := &entryir.Entry{
+		Headword: "wexal", Sections: []entryir.Section{{Title: "Entry", Body: "Article text."}},
+		UsageNotes: []entryir.Section{{Title: "Usage", Body: "Secondary note."}}, Related: []string{"helper"},
+	}
+	dict := Render(entry, opts)
+	if len(dict.Additions) != 1 || dict.Additions[0].Value != "Article text." || len(dict.RelatedWordParts) != 0 {
+		t.Fatalf("article and optional material: %+v", dict)
+	}
+	entry = &entryir.Entry{Headword: "wexal", Etymology: "An etymological article."}
+	if got := Render(entry, opts); len(got.Additions) != 1 || got.Additions[0].Value != entry.Etymology {
+		t.Errorf("a stand-alone etymology lost its body: %+v", got)
+	}
+	entry.Phrases = []entryir.PhraseEntry{{Phrase: "on the wexal", Definition: "A phrase."}}
+	if got := Render(entry, opts); len(got.Additions) != 0 {
+		t.Errorf("the optional origin of a phrase was shown: %+v", got)
+	}
+}
+
+func TestBobSenseShowsThesaurusTerms(t *testing.T) {
+	sense := entryir.Sense{Synonyms: []string{"quiet"}, Antonyms: []string{"loud"}}
+	line := renderSense(sense, []int{1}, "", Options{})
+	if line != "1. Synonyms: quiet · Antonyms: loud" {
+		t.Fatalf("relation-only entry with extras disabled: %q", line)
+	}
+	sense.Definition = "low in volume"
+	if got := renderSense(sense, []int{2}, "", Options{}); got != "2. low in volume" {
+		t.Fatalf("extras disabled for a definition: %q", got)
+	}
+	if got := renderSense(sense, []int{2}, "", DefaultOptions()); got != "2. low in volume · Synonyms: quiet · Antonyms: loud" {
+		t.Fatalf("definition with its own relations: %q", got)
+	}
+}

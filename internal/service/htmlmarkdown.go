@@ -1,6 +1,7 @@
 package service
 
 import (
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -206,23 +207,52 @@ func stylesheetPath(href string) string {
 	return ref
 }
 
-// stylesheetFile returns the dictionary-folder file a stylesheet path names,
-// or "" when there is none. Only a regular .css file inside the dictionary's
-// own folder qualifies.
-func stylesheetFile(dict *mdict.Dictionary, ref string) string {
-	dir := filepath.Dir(dict.SourcePath())
-	for _, candidate := range []string{ref, path.Base(ref)} {
-		full := filepath.Join(dir, filepath.FromSlash(candidate))
-		if rel, err := filepath.Rel(dir, full); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+// openStylesheet searches beside the installed MDX, then beside its symlink
+// target. A CSS symlink may point inside either directory.
+func openStylesheet(dict *mdict.Dictionary, ref string) *os.File {
+	source, err := filepath.Abs(dict.SourcePath())
+	if err != nil {
+		return nil
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(source))
+	if err != nil {
+		return nil
+	}
+	roots := []string{dir}
+	if target, err := filepath.EvalSymlinks(source); err == nil && filepath.Dir(target) != dir {
+		roots = append(roots, filepath.Dir(target))
+	}
+	for _, dir := range roots {
+		for _, candidate := range []string{ref, path.Base(ref)} {
+			full, err := filepath.EvalSymlinks(filepath.Join(dir, filepath.FromSlash(candidate)))
+			if err == nil && strings.EqualFold(filepath.Ext(full), ".css") {
+				if file := openLocalStylesheet(roots, full); file != nil {
+					return file
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func openLocalStylesheet(roots []string, full string) *os.File {
+	for _, root := range roots {
+		rel, err := filepath.Rel(root, full)
+		if err != nil || !filepath.IsLocal(rel) {
 			continue
 		}
 		info, err := os.Stat(full)
 		if err != nil || !info.Mode().IsRegular() || info.Size() > maxStylesheetBytes {
 			continue
 		}
-		return full
+		// Keep the actual read within the root even if a component changes
+		// between symlink resolution and opening the file.
+		file, err := os.OpenInRoot(root, rel)
+		if err == nil {
+			return file
+		}
 	}
-	return ""
+	return nil
 }
 
 // missingStylesheets collects the local stylesheets sampled records link to
@@ -237,7 +267,9 @@ func missingStylesheets(dict *mdict.Dictionary, samples []diagnose.Sample) []str
 				return
 			}
 			seen[strings.ToLower(ref)] = true
-			if stylesheetFile(dict, ref) == "" && !dict.HasResource(ref) {
+			if file := openStylesheet(dict, ref); file != nil {
+				file.Close()
+			} else if !dict.HasResource(ref) {
 				missing = append(missing, ref)
 			}
 		})
@@ -253,8 +285,9 @@ func missingStylesheets(dict *mdict.Dictionary, samples []diagnose.Sample) []str
 // bytes never leave the process — only the handful of properties the
 // converter interprets reach the output.
 func (r *htmlResources) readStylesheet(ref string) []byte {
-	if full := stylesheetFile(r.dict, ref); full != "" {
-		if data, err := os.ReadFile(full); err == nil {
+	if file := openStylesheet(r.dict, ref); file != nil {
+		defer file.Close()
+		if data, err := io.ReadAll(io.LimitReader(file, maxStylesheetBytes+1)); err == nil && len(data) <= maxStylesheetBytes {
 			return data
 		}
 	}

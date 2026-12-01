@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wakewon/bob-plugin-mdict/internal/bobadapter"
 	"github.com/wakewon/bob-plugin-mdict/internal/diagnose"
@@ -88,10 +89,12 @@ type Snapshot struct {
 	RecordHash string `json:"recordHash"`
 	EntryHash  string `json:"entryHash"`
 
-	Parser     string `json:"parser"`
-	Evidence   string `json:"evidence"`
-	RawRecords int    `json:"rawRecords"`
-	Records    int    `json:"records"`
+	Parser           string `json:"parser"`
+	Evidence         string `json:"evidence"`
+	RawRecords       int    `json:"rawRecords"`
+	NativeFormat     string `json:"nativeFormat,omitempty"`
+	WebMarkdownRunes int    `json:"webMarkdownRunes,omitempty"`
+	Records          int    `json:"records"`
 
 	Fields   Fields      `json:"fields"`
 	Metrics  Metrics     `json:"metrics"`
@@ -103,15 +106,16 @@ type Snapshot struct {
 	Score   int      `json:"score,omitempty"`
 	Reasons []string `json:"reasons,omitempty"`
 
-	checks     []Check
-	sourceHTML []byte
-	sourceText string
-	recordText string
-	markdown   string
-	plain      string
-	bobJSON    string
-	irJSON     string
-	profileEv  diagnose.ProfileEvidence
+	checks      []Check
+	sourceHTML  []byte
+	sourceText  string
+	recordText  string
+	markdown    string
+	webMarkdown string
+	plain       string
+	bobJSON     string
+	irJSON      string
+	profileEv   diagnose.ProfileEvidence
 }
 
 // DictionaryResult is one dictionary's validation run.
@@ -253,6 +257,22 @@ func validateOne(svc *service.Service, dict *mdict.Dictionary, sample diagnose.S
 			Detail: "the service's own Bob rendering differs from the adapter called directly",
 		})
 	}
+	snapshot.NativeFormat = result.EffectiveFormat
+	// Web-layout Markdown uses the original HTML, CSS, and MDD resources.
+	// It must be requested separately from the IR rendering above.
+	web, webErr := svc.Lookup(sample.Key, service.LookupOptions{
+		DictionaryIDs: []string{dict.ID()}, Mode: service.ModeExact,
+		MaxExamples: maxExamplesPerSense, RenderHTMLMarkdown: true,
+	})
+	if webErr == nil && web != nil {
+		snapshot.webMarkdown = web.Markdown
+		snapshot.WebMarkdownRunes = utf8.RuneCountInString(web.Markdown)
+	}
+	snapshot.checks = append(snapshot.checks, Check{
+		Name:   "service-web-markdown-renders",
+		OK:     webErr == nil && web != nil && web.EffectiveFormat == "markdown" && strings.TrimSpace(snapshot.webMarkdown) != "" && utf8.ValidString(snapshot.webMarkdown),
+		Detail: "the web-layout request did not produce readable Markdown",
+	})
 	for _, check := range snapshot.checks {
 		if !check.OK {
 			snapshot.Failures = append(snapshot.Failures, check.Name)

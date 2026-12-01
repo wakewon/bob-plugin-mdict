@@ -73,10 +73,10 @@ naming rule stands.
 
 ## Web-layout view
 
-**It is only as good as the dictionary's stylesheet.** Layout lives in CSS,
-and a dictionary whose stylesheet is missing renders as a run of unstyled
-text. `/list` and `/v2/dictionaries` report missing stylesheets; the fix is to
-install them, not to write substitutes.
+**Missing stylesheets limit layout fidelity.** When a record links to CSS
+and none of its layout sheets are available, the converter can still separate
+repeated groups of prose and numbered rows. Install the files reported by
+`/list` or `/v2/dictionaries` to recover the publisher's spacing and emphasis.
 
 **Only a subset of CSS is read**: `display`, `visibility`, `font-weight`,
 `font-style`, `list-style`, horizontal margins and padding, and string
@@ -85,12 +85,10 @@ colours and sizes are ignored; `@media` blocks with conditions and state
 selectors such as `:hover` are skipped. Generated text that is floated or
 absolutely positioned is treated as decoration and dropped.
 
-**Nothing interactive survives.** Collapsed panels stay collapsed, tabs and
-switches do nothing, and script-built content is absent. Dictionaries whose
-"switch" stylesheet hides Chinese until a click (Collins' and LDOCE's
-`*_switch.css`) therefore show no Chinese when that stylesheet is installed;
-leaving it out shows both languages. Profiles hide the worst of the leftover
-controls with `presentationCSS`.
+**Interactive panels become static.** The Collins COBUILD and LDOCE 5++
+profiles expose translations already present in the page. Oxford Living
+also expands example and synonym panels. Other CSS-hidden panels may stay
+collapsed, and content created only by JavaScript is unavailable.
 
 **Words split across styled siblings can gain a space.** Adjacent inline
 elements whose edge letters would merge — `noun` + `Plural` — are separated,

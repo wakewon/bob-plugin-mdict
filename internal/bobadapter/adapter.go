@@ -529,7 +529,7 @@ func renderEntry(dict *Dict, entry *entryir.Entry, opts Options, ordinal string)
 		label := CompactPOS(part.POS)
 		label = ordinalLabel(ordinal, label)
 		for i, sense := range part.Senses {
-			appendFlattenedSenseParts(dict, label, part.Grammar, sense, []int{i + 1}, opts.IncludeGrammar)
+			appendFlattenedSenseParts(dict, label, part.Grammar, sense, []int{i + 1}, opts)
 		}
 		if opts.IncludeExamples {
 			appendExampleAdditions(dict, label, part.Senses, opts.MaxExamplesPerSense)
@@ -540,6 +540,9 @@ func renderEntry(dict *Dict, entry *entryir.Entry, opts Options, ordinal string)
 		dict.Exchanges = append(dict.Exchanges, Exchange{Name: ordinalLabel(ordinal, form.Name), Words: form.Words})
 	}
 	if !opts.IncludeExtras {
+		for _, section := range entry.MainProse() {
+			appendTextAddition(dict, ordinalLabel(ordinal, section.Title), section.Body)
+		}
 		return
 	}
 	appendPhraseParts(dict, ordinalLabel(ordinal, "phr."), entry.Phrases, opts.IncludeExamples, opts.MaxExamplesPerSense)
@@ -634,21 +637,21 @@ func superscriptOrdinal(value int) string {
 // appendFlattenedSenseParts recursively gives every semantic sense node its own
 // top-level Bob Part. Bob has no nested Part schema and concatenates Means, so
 // hierarchy is expressed only by the stable display number on each unit.
-func appendFlattenedSenseParts(dict *Dict, label, partGrammar string, sense entryir.Sense, displayPath []int, includeGrammar bool) {
-	if line := renderSense(sense, displayPath, partGrammar, includeGrammar); line != "" {
+func appendFlattenedSenseParts(dict *Dict, label, partGrammar string, sense entryir.Sense, displayPath []int, opts Options) {
+	if line := renderSense(sense, displayPath, partGrammar, opts); line != "" {
 		dict.Parts = append(dict.Parts, Part{Part: label, Means: []string{line}})
 	}
 	for i, sub := range sense.Subsenses {
 		path := append(append([]int(nil), displayPath...), i+1)
-		appendFlattenedSenseParts(dict, label, partGrammar, sub, path, includeGrammar)
+		appendFlattenedSenseParts(dict, label, partGrammar, sub, path, opts)
 	}
 }
 
 // renderSense generates presentation numbering from position within the Bob
 // POS group. Source numbering remains untouched in entryir.Sense.Number.
-func renderSense(sense entryir.Sense, displayPath []int, partGrammar string, includeGrammar bool) string {
+func renderSense(sense entryir.Sense, displayPath []int, partGrammar string, opts Options) string {
 	var builder strings.Builder
-	if includeGrammar {
+	if opts.IncludeGrammar {
 		if grammar := combinedGrammar(partGrammar, sense.Grammar); grammar != "" {
 			builder.WriteString(grammar)
 			builder.WriteString(" ")
@@ -676,6 +679,23 @@ func renderSense(sense entryir.Sense, displayPath []int, partGrammar string, inc
 	if len(sense.Patterns) > 0 {
 		builder.WriteString(" · ")
 		builder.WriteString(strings.Join(sense.Patterns, " / "))
+	}
+
+	// In a thesaurus the relation may be the entire meaning of this row.
+	if opts.IncludeExtras || (sense.Definition == "" && sense.Translation == "") {
+		var relations []string
+		if len(sense.Synonyms) > 0 {
+			relations = append(relations, "Synonyms: "+strings.Join(sense.Synonyms, ", "))
+		}
+		if len(sense.Antonyms) > 0 {
+			relations = append(relations, "Antonyms: "+strings.Join(sense.Antonyms, ", "))
+		}
+		if len(relations) > 0 {
+			if sense.Definition != "" || sense.Translation != "" || len(sense.Patterns) > 0 {
+				builder.WriteString(" · ")
+			}
+			builder.WriteString(strings.Join(relations, " · "))
+		}
 	}
 
 	line := strings.TrimSpace(builder.String())

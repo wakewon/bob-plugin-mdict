@@ -6,6 +6,8 @@
 // adapter, never a change to the MDX or parsing layers.
 package entryir
 
+import "strings"
+
 // Region identifies a pronunciation variety.
 type Region string
 
@@ -257,4 +259,40 @@ func (e *Entry) IsEmpty() bool {
 		len(e.Antonyms) == 0 &&
 		len(e.WordFamily) == 0 &&
 		e.Etymology == ""
+}
+
+// MainProse returns the explanatory body of an article that has no lexical
+// senses. Some reference works put all their text under Entry, its headword,
+// or a single semantic role such as etymology. Turning off optional material
+// must leave that article readable.
+func (e *Entry) MainProse() []Section {
+	if e == nil || len(e.Parts) != 0 {
+		return nil
+	}
+	var body []Section
+	for _, section := range e.Sections {
+		title := strings.TrimSpace(section.Title)
+		if strings.EqualFold(title, "Entry") || (title != "" && title == strings.TrimSpace(e.Headword)) {
+			body = append(body, section)
+		}
+	}
+	if len(body) != 0 {
+		return body
+	}
+	// A note alongside a phrase, synonym list, another kind of note or
+	// a titled section is supplementary. Promote only an unambiguous body.
+	hasPhrases := len(e.Phrases)+len(e.Idioms)+len(e.PhrasalVerbs)+len(e.Derivatives) > 0
+	hasWordLists := len(e.Synonyms)+len(e.Antonyms)+len(e.Collocations) > 0
+	if hasPhrases || hasWordLists || len(e.Sections) > 0 {
+		return nil
+	}
+	switch {
+	case e.Etymology != "" && len(e.UsageNotes)+len(e.GrammarNotes) == 0:
+		return []Section{{Title: "Origin", Body: e.Etymology}}
+	case len(e.UsageNotes) > 0 && e.Etymology == "" && len(e.GrammarNotes) == 0:
+		return e.UsageNotes
+	case len(e.GrammarNotes) > 0 && e.Etymology == "" && len(e.UsageNotes) == 0:
+		return e.GrammarNotes
+	}
+	return nil
 }

@@ -166,6 +166,9 @@ func (d *document) renderEntry(entry *entryir.Entry, lookupKey string) {
 		d.section(label, lines)
 	}
 	if !d.opts.IncludeExtras {
+		for _, section := range entry.MainProse() {
+			d.renderSection(section.Title, section)
+		}
 		return
 	}
 	d.renderForms(entry.Forms)

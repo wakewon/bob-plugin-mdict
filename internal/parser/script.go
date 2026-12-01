@@ -190,6 +190,16 @@ func sortByDocumentOrder(root *html.Node, nodes map[*html.Node]struct{}, parts *
 // anywhere would produce two halves of a sentence rather than a meaning and
 // its translation.
 func (s *parseState) splitTextByScript(text string) (string, string, bool) {
+	own, translated, ok := s.scriptRuns(text)
+	if !ok || !plausibleGloss(own, translated) {
+		return "", "", false
+	}
+	return own, translated, true
+}
+
+// scriptRuns splits two uninterrupted writing systems in a single text node.
+// Callers choose the amount of evidence required to call the result a gloss.
+func (s *parseState) scriptRuns(text string) (string, string, bool) {
 	want := s.entryScript.opposite()
 	if want == scriptUnknown || text == "" {
 		return "", "", false
@@ -227,9 +237,6 @@ func (s *parseState) splitTextByScript(text string) (string, string, bool) {
 	own, translated := first, second
 	if runs[0].kind == want {
 		own, translated = second, first
-	}
-	if !plausibleGloss(own, translated) {
-		return "", "", false
 	}
 	return Normalize(own), Normalize(translated), true
 }

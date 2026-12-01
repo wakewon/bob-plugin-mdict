@@ -8,33 +8,35 @@
   },
   "parts": [
     {
-      "pos": "",
+      "pos": "noun",
       "senses": [
         {
           "number": "1",
           "definition": "虚构的长度单位。",
           "examples": [
             {
-              "text": "ゲルトを量る。 量一量格尔特。"
+              "text": "ゲルトを量る。",
+              "translation": "量一量格尔特。"
             }
           ],
-          "confidence": 0.75,
-          "rule": "generic:definitionRun"
+          "confidence": 0.9,
+          "rule": "generic:labelledDefinitions"
         },
         {
           "number": "2",
           "definition": "引申指微不足道的数量。",
           "examples": [
             {
-              "text": "ゲルトほどの差。 微乎其微的差别。"
+              "text": "ゲルトほどの差。",
+              "translation": "微乎其微的差别。"
             }
           ],
-          "confidence": 0.75,
-          "rule": "generic:definitionRun"
+          "confidence": 0.9,
+          "rule": "generic:labelledDefinitions"
         }
       ],
-      "confidence": 0.35,
-      "rule": "generic:definitionRun"
+      "confidence": 0.9,
+      "rule": "generic:labelledDefinitions"
     }
   ]
 }
